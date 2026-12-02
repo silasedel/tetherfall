@@ -1,0 +1,18 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>TETHERFALL</title>
+<link rel="stylesheet" href="/tetherfall/game/game.css">
+<script>{ const ch = new URLSearchParams(location.search).get('ch') || 'prologue'; window.TF_TOD = { ch2: 'desert', ch3: 'temple', ch4: 'snow', ocean: 'ocean', caves: 'caves', canopy: 'canopy', prologue: 'sky', ch5: 'space', planet: 'planet' }[ch] || 'side'; }</script>
+<script type="importmap">
+{ "imports": { "three": "/tetherfall/three/build/three.module.js", "three/addons/": "/tetherfall/three/examples/jsm/" } }
+</script>
+</head>
+<body>
+<canvas id="gl"></canvas>
+<div id="ui"></div>
+<script type="module" src="/tetherfall/game/main.js"></script>
+</body>
+</html>
