@@ -1,15 +1,15 @@
 // Precision platformer controller (Celeste-style feel) + grappling tether.
 // Units: tiles (1 tile = 1 m), seconds. Position = feet center. Runs at a fixed 120 Hz step.
 const T = {
-  maxRun: 10.5, runAccel: 125, runReduce: 50, airMult: 0.65,
+  maxRun: 10.5, runAccel: 78, runStop: 56, runReduce: 50, airMult: 0.65,
   grav: 84, maxFall: 17.5, fastFall: 26, halfGravThresh: 5,
   jumpSpeed: 12.0, jumpHBoost: 5, varJumpTime: 0.2,
   wallJumpH: 13.0, wallSlideMax: 2.5, wallJumpForceTime: 0.16, wallJumpReach: 0.38,
   climbUp: 5.6, climbDown: 9, climbSlip: 3.8, stamina: 110, climbCost: 45.5, climbJumpCost: 27.5,
   dashSpeed: 30, dashTime: 0.15, dashEndSpeed: 20, dashFreeze: 0.05, dashCooldown: 0.2,
   coyote: 0.1, jumpBuffer: 0.1,
-  hookRange: 12, hookSpeed: 80, swingAccel: 34, swingMax: 30, reel: 9, ropeComfort: 5.5, releaseLift: 7.5,
-  springSpeed: 31.5, liftBoostMul: 1.0, dashRecharge: 2.0,
+  hookRange: 12, hookSpeed: 80, swingAccel: 13, swingPump: 9, swingMax: 30, reel: 9, ropeComfort: 5.5, releaseLift: 7.5,
+  springSpeed: 31.5, liftBoostMul: 1.0, dashRecharge: 2.0, waterRecharge: 1.5,
 };
 const PW = 0.66, PH = 1.4;
 const GRIP_THEMES = new Set(['sky', 'caves', 'canopy', 'temple', 'planet']);
@@ -26,7 +26,7 @@ export class Player {
     this.dashes = 1; this.dashT = 0; this.dashCd = 0; this.dashDir = [1, 0]; this.freeze = 0;
     this.facing = 1; this.stamina = T.stamina; this.climbing = false; this.wallDir = 0; this.forceMoveX = 0; this.forceT = 0;
     this.hook = null; this.hookFly = null; this.dead = false; this.squash = 0; this.landT = 0; this.runT = 0;
-    this.ride = null; this.dropT = 0; this.springT = 0; this.landV = 0; this.inWater = false; this.headUnder = false;
+    this.carryVx = 0; this.ride = null; this.dropT = 0; this.springT = 0; this.landV = 0; this.inWater = false; this.headUnder = false;
   }
   emit(e, d = {}) { this.events.push({ e, ...d }); }
 
@@ -99,9 +99,13 @@ export class Player {
   tryMantle(dir, reach = 1.25) {
     const tx = Math.floor(this.x + dir * (PW / 2 + 0.15));
     for (let Y = Math.ceil(this.y + 0.05); Y <= Math.floor(this.y + reach); Y++) {
-      if (!this.tileSolid(tx, Y - 1) || this.tileSolid(tx, Y) || this.tileSolid(tx, Y + 1)) continue;
+      // a wooden beam ('-') capping the ladder counts as the lip: you end up standing on top of it, never inside it
+      const lip = (x, y) => this.tileSolid(x, y) || this.L.grid[y]?.[x] === '-';
+      if (!lip(tx, Y - 1) || lip(tx, Y) || lip(tx, Y + 1)) continue;
       const x1 = dir > 0 ? tx + PW / 2 + 0.05 : tx + 1 - PW / 2 - 0.05;
       if (this.boxHits(this.x, Y + 0.02) || this.boxHits(x1, Y + 0.02)) continue;
+      let clear = true; for (let yy = this.y + 0.3; yy < Y; yy += 0.3) if (this.boxHits(this.x, yy)) { clear = false; break; }
+      if (!clear) continue;
       this.mantle = { t: 0, dur: 0.24 + 0.12 * Math.max(0, Y - this.y), x0: this.x, y0: this.y, x1, y1: Y };
       this.climbing = false; this.vx = this.vy = 0; this.facing = dir; this.emit('mantle'); return true;
     }
@@ -139,6 +143,7 @@ export class Player {
       return;
     }
     const mx = inp.mx > 0.3 ? 1 : inp.mx < -0.3 ? -1 : 0, my = inp.my > 0.3 ? 1 : inp.my < -0.3 ? -1 : 0;
+    this.aimX = mx; this.aimY = my; // remembered for things that throw you the way you are steering (prism boosters)
     if (mx && !this.climbing) this.facing = mx;
     this.buffer = inp.jump ? T.jumpBuffer : Math.max(0, this.buffer - dt);
     this.dashCd = Math.max(0, this.dashCd - dt); this.dropT = Math.max(0, this.dropT - dt); this.springT = Math.max(0, this.springT - dt);
@@ -147,7 +152,7 @@ export class Player {
     const wasGround = this.onGround;
     this.onGround = this.vy <= 0.01 && !!this.boxHits(this.x, this.y - 0.05, true, this.y);
     this.ride = this.onGround ? this.moverUnder() : null;
-    if (this.onGround) { this.coyote = T.coyote; if (!this.dashT && this.dashes < 1) { this.dashes = 1; this.emit('refill'); } this.stamina = T.stamina; }
+    if (this.onGround) { this.coyote = T.coyote; if (!this.dashT && this.dashes < 1 && !this.inWater) { this.dashes = 1; this.emit('refill'); } this.stamina = T.stamina; }
     else this.coyote = Math.max(0, this.coyote - dt);
     if (this.onGround && !wasGround) { this.emit('land', { v: this.landV || 0 }); this.squash = Math.min(1, (this.landV || 0) / 20); }
     this.landV = -this.vy;
@@ -155,10 +160,10 @@ export class Player {
     // water: the body's middle is in a water tile
     const wasWater = this.inWater;
     this.inWater = L.grid[Math.floor(this.y + PH * 0.5)]?.[Math.floor(this.x)] === '~';
-    this.headUnder = L.grid[Math.floor(this.y + PH + 0.25)]?.[Math.floor(this.x)] === '~';
+    { const above = L.grid[Math.floor(this.y + PH + 0.25)]?.[Math.floor(this.x)]; this.headUnder = above === '~' || (this.inWater && this.tileSolid(Math.floor(this.x), Math.floor(this.y + PH + 0.25))); }
     if (this.inWater && !wasWater) { this.emit('splash', { v: Math.abs(this.vy) }); this.vy *= 0.35; this.vx *= 0.7; }
     if (!this.inWater && wasWater && this.vy > 2) this.emit('splash', { v: this.vy });
-    if (this.inWater && this.dashes < 1 && this.dashT <= 0) { this.dashes = 1; this.emit('refill'); }
+    // (underwater the boost is not free: it comes back on a 1.5 s timer, see the recharge below)
     if (this.ride) this.ride.touch?.();
     // conveyor belts carry you while you stand on them
     this.convey = 0;
@@ -189,7 +194,7 @@ export class Player {
     // the boost only ever comes from the DASH button; a mid-air jump press never turns into it
     this.airT = this.onGround ? 0 : (this.airT || 0) + dt; this.jumpAgo = (this.jumpAgo ?? 9) + dt;
     // the boost also recharges on its own a couple of seconds after use
-    if (this.dashes < 1 && this.dashT <= 0) { this.rechargeT = (this.rechargeT || 0) + dt; if (this.rechargeT >= T.dashRecharge) { this.dashes = 1; this.rechargeT = 0; this.emit('refill'); } } else this.rechargeT = 0;
+    if (this.dashes < 1 && this.dashT <= 0) { this.rechargeT = (this.rechargeT || 0) + dt; if (this.rechargeT >= (this.inWater ? T.waterRecharge : T.dashRecharge)) { this.dashes = 1; this.rechargeT = 0; this.emit('refill'); } } else this.rechargeT = 0;
     if (inp.dash && this.dashes > 0 && this.dashCd <= 0) {
       let dx = mx, dy = my; if (!dx && !dy) dx = this.facing;
       const l = Math.hypot(dx, dy); this.dashDir = [dx / l, dy / l];
@@ -220,6 +225,7 @@ export class Player {
     this.clingMover = this.climbing && climbable && climbable !== true ? climbable : null;
     if (this.clingMover) this.clingMover.touch?.();
 
+    if (this.hook || this.climbing || this.inWater) this.carryVx = 0;
     if (this.hook) this.swing(dt, mx, my, inp);
     else if (this.inWater && !this.climbing && this.dashT <= 0) {
       // swimming: steer in 8 directions, slow sinking, drag
@@ -247,8 +253,15 @@ export class Player {
       // analog run: a phone tilt or stick partway gives partial speed (keyboard is always full)
       const runX = Math.abs(inp.mx || 0) > 0.04 ? Math.sign(inp.mx) * Math.min(1, Math.abs(inp.mx)) : 0;
       const move = this.forceT > 0 ? this.forceMoveX : runX;
+      // carried momentum (a hop off the mine cart): steer relative to the cart's speed, which fades a little in the air
+      let carry = 0; if (this.onGround) this.carryVx = 0; else if (this.carryVx) { carry = this.carryVx; this.carryVx *= 1 - Math.min(1, 0.22 * dt); }
+      this.vx -= carry;
       if (Math.abs(this.vx) > T.maxRun && Math.sign(this.vx) === Math.sign(move)) this.vx += (T.maxRun * Math.sign(move) - this.vx) * Math.min(1, T.runReduce * mult * dt / Math.abs(this.vx));
-      else { const tgt = T.maxRun * move; const a = T.runAccel * mult * dt * (move && Math.sign(this.vx) !== Math.sign(move) && this.onGround ? 1.4 : 1); this.vx += Math.max(-a, Math.min(a, tgt - this.vx)); }
+      else { const tgt = T.maxRun * move;
+        // momentum: you build speed and coast to a stop rather than snapping (letting go slides a little; turning digs in)
+        const rate = !move ? (this.onGround ? T.runStop : T.runAccel * 0.45) : (Math.sign(this.vx) !== Math.sign(move) && this.onGround ? T.runAccel * 1.5 : T.runAccel);
+        const a = rate * mult * dt; this.vx += Math.max(-a, Math.min(a, tgt - this.vx)); }
+      this.vx += this.carryVx || 0;
       const rg = L.roomAt?.(this.x, this.y + 0.7)?.grav || 1;
       let g = T.grav * rg; if (Math.abs(this.vy) < T.halfGravThresh && inp.jumpHeld) g *= 0.5;
       let maxF = (my < 0 ? T.fastFall : T.maxFall) * (rg < 1 ? 0.6 + rg * 0.4 : 1);
@@ -322,6 +335,7 @@ export class Player {
   liftBoost() {
     const m = this.ride || this.clingMover; if (!m || !m.vx && !m.vy) return;
     this.vx += m.vx * T.liftBoostMul; this.vy += Math.max(0, m.vy) * T.liftBoostMul; this.varJumpSpeed = this.vy;
+    if (m.kind === 'cart') this.carryVx = m.vx; // hopping on a rolling cart: you keep travelling with it
     this.emit('liftboost', { v: Math.hypot(m.vx, m.vy) });
   }
   swing(dt, mx, my, inp) {
@@ -329,7 +343,10 @@ export class Player {
     let dx = cx - a.x, dy = cy - a.y; let d = Math.hypot(dx, dy) || 1e-4; const nx = dx / d, ny = dy / d;
     this.vy -= T.grav * 0.8 * dt * (this.L.roomAt?.(this.x, this.y + 0.7)?.grav || 1);
     const tx = -ny, ty = nx;
-    if (mx) { const sgn = Math.sign(tx * mx) || 1; this.vx += tx * sgn * T.swingAccel * dt * Math.abs(mx); this.vy += ty * sgn * T.swingAccel * dt * Math.abs(mx); }
+    // leaning on a rope is a gentle nudge, like shifting your weight on a real swing: it cannot hold you out sideways.
+    // Leaning in time with the swing (the way it is already moving) adds a little more each pass, so the arc builds up.
+    if (mx) { const sgn = Math.sign(tx * mx) || 1, vt = this.vx * tx + this.vy * ty, withIt = Math.sign(vt) === sgn ? Math.min(1, Math.abs(vt) / 7) : 0;
+      const acc = (T.swingAccel + T.swingPump * withIt) * Math.abs(mx); this.vx += tx * sgn * acc * dt; this.vy += ty * sgn * acc * dt; }
     if (inp.grab && my > 0) { this.hook.len = Math.max(1.5, this.hook.len - T.reel * dt); this.hook.manual = true; }
     if (inp.grab && my < 0) { this.hook.len = Math.min(T.hookRange, this.hook.len + T.reel * dt); this.hook.manual = true; }
     if (!this.hook.manual && this.hook.len > this.hook.target) this.hook.len = Math.max(this.hook.target, this.hook.len - 14 * dt);
@@ -352,11 +369,21 @@ export class Player {
     // lava and lightning
     const room = L.roomAt?.(this.x, this.y + 0.7);
     if (room && room.lava && this.y + 0.3 < L.lavaY(room)) return this.die();
-    for (const b of L.bolts || []) if (Math.abs(b.x - this.x) < 0.75 && this.y < b.top && this.y + PH > b.bottom && L.boltState(b) === 'strike') return this.die();
-    // prism bumpers: fling you away from their centre and give your dash back
+    for (const b of L.bolts || []) if (Math.abs(b.x - this.x) < (b.hw || 0.75) && this.y < b.top && this.y + PH > b.bottom && L.boltState(b) === 'strike') return this.die();
+    // prism boosters: touch one and it throws you the way you are steering (forward and up if you are not steering),
+    // and gives your dash back. They used to shove you away from their centre, which threw you backwards when you ran into one.
     for (const p of L.prisms || []) {
       if (p.t > 0) continue; const dx = this.x - p.x, dy = this.y + PH / 2 - p.y; const d = Math.hypot(dx, dy);
-      if (d < 0.95) { const nx = dx / (d || 1), ny = dy / (d || 1); const sp = 24; this.vx = nx * sp; this.vy = Math.max(ny * sp, ny > -0.5 ? 9 : ny * sp); this.dashes = 1; this.dashT = 0; this.varJump = 0; this.hook = null; this.climbing = false; this.forceMoveX = Math.sign(nx) || this.facing; this.forceT = 0.12; p.t = 0.35; this.emit('bumper', { p }); }
+      if (d < 1.15) {
+        let ax = this.aimX || 0, ay = this.aimY || 0;
+        if (!ax && !ay) ax = this.facing; if (!ay) ay = 0.3; // not steering up or down: a flat forward throw, tuned to land on a prism 10 tiles on
+        if (!this.boxHits(p.x, p.y - PH / 2)) { this.x = p.x; this.y = p.y - PH / 2; } // drawn into its centre first, so every throw starts from the same spot
+        const l = Math.hypot(ax, ay), sp = 26;
+        // the throw's speed is carried through the air (carryVx), not bled off like ordinary over-speed
+        this.vx = ax / l * sp; this.vy = ay / l * sp; this.carryVx = Math.sign(this.vx) * Math.max(0, Math.abs(this.vx) - T.maxRun);
+        this.dashes = 1; this.dashT = 0; this.varJump = 0; this.hook = null; this.climbing = false;
+        this.forceMoveX = Math.sign(this.vx) || this.facing; this.forceT = 0.16; p.t = 0.5; this.emit('bumper', { p });
+      }
     }
     for (const c of L.crystals) if (c.ready && Math.abs(c.x - this.x) < 0.8 && Math.abs(c.y - (this.y + PH / 2)) < 0.9 && this.dashes < 1) { c.ready = false; c.t = 2.5; this.dashes = 1; this.emit('crystal', { c }); }
     for (const s of L.shards) if (!s.got && Math.abs(s.x - this.x) < 0.8 && Math.abs(s.y - (this.y + PH / 2)) < 0.9) { s.got = true; this.emit('shard', { s }); }

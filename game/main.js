@@ -136,7 +136,7 @@ function drawDark() {
 const chIdx = CHAPTERS.findIndex(c => c.id === CH_ID);
 ui.innerHTML = `
   <div id="h-time" class="mono glow">00:00.000</div>
-  <div id="h-right"><span id="h-shards">◆ 0/${level.shards.length}</span><span id="h-deaths">✕ 0</span></div>
+  <div id="h-right"><span id="h-shards"${level.shards.length ? '' : ' style="display:none"'}>◆ 0/${level.shards.length}</span><span id="h-deaths">✕ 0</span></div>
   <div id="h-dash"><i></i></div>
   <div id="h-room"><b></b><span></span></div>
   <div id="h-cp">CHECKPOINT</div>
@@ -151,6 +151,7 @@ ui.innerHTML = `
 </div>
     <div class="phone"><div class="qrframe"><img id="h-qr"><i class="qc q-tl"></i><i class="qc q-tr"></i><i class="qc q-bl"></i><i class="qc q-br"></i></div><div class="cap"><b>SCAN TO CONNECT</b><span>YOUR PHONE AS A CONTROLLER</span></div><div id="h-pads"></div></div>
   </div>
+  <div id="h-phoneask" class="hidden"><div class="box"><div class="qrframe"><img></div><div class="txt"><b>NO PHONE CONNECTED</b><p>Are you sure you don't want to use your phone as the controller? Scan the code and it connects by itself.</p><div class="keys"><span><kbd>ENTER</kbd> play on keyboard</span><span><kbd>ESC</kbd> back</span></div></div></div></div>
   <div id="h-map" class="menu-screen hidden"><div class="art map"></div><div class="nodes"></div><div class="mapcard"></div><div class="maphelp">← → choose · JUMP play · ESC back</div></div>
   <div id="h-settings" class="menu-screen dim hidden"><div class="tl"><div class="sub">SETTINGS</div><div class="menu" id="m-settings"></div></div>
     <div id="controls" class="hidden"><table>
@@ -195,8 +196,25 @@ function menu(el, items) {
   };
   m.render(); return m;
 }
-const go = (id) => {
-  const c = CHAPTERS.find(k => k.id === id) || {}; const dest = { title: c.title || 'TETHERFALL', sub: c.num === 0 ? 'PROLOGUE' : c.num ? `CHAPTER ${c.num}` : '' };
+const chLabel = (c) => c.id === 'planet' ? '★' : c.num === 0 ? 'P' : c.num;
+{ const fin = CHAPTERS.find(c => c.id === 'planet'); if (fin) fin.sub = 'THE END'; }
+// starting on the computer with no phone connected: offer the controller once before going in
+let phoneAsk = null;
+function askPhone(then) {
+  if (net.offline || net.pads.length || sessionStorage.getItem('tf.nophone') || !net.info) return then();
+  const el = $('#h-phoneask'); el.querySelector('img').src = $('#h-qr')?.src || `/qr.svg?u=${encodeURIComponent(net.info.padUrl)}`; el.classList.remove('hidden');
+  phoneAsk = { then, t: performance.now() };
+}
+function phoneAskStep(inp) {
+  const done = (goOn) => { $('#h-phoneask').classList.add('hidden'); const a = phoneAsk; phoneAsk = null; if (goOn) { sessionStorage.setItem('tf.nophone', '1'); a.then(); } };
+  if (net.pads.length) return done(true);                       // a phone just connected: carry on with it
+  if (performance.now() - phoneAsk.t < 350) return;              // ignore the key press that opened this
+  if (inp.jump || inp.confirm) { audio.ui(); return done(true); }
+  if (inp.pause) { audio.ui(); return done(false); }
+}
+const go = (id) => askPhone(() => goNow(id));
+const goNow = (id) => {
+  const c = CHAPTERS.find(k => k.id === id) || {}; const dest = { title: c.title || 'TETHERFALL', sub: c.id === 'planet' ? 'THE END' : c.num === 0 ? 'PROLOGUE' : c.num ? `CHAPTER ${c.num}` : '' };
   try { sessionStorage.setItem('tf.dest', JSON.stringify(dest)); } catch {}
   audio.whoosh?.(); shutterClose(dest).then(() => { const q = new URLSearchParams(location.search); q.set('ch', id); q.set('go', '1'); location.search = q.toString(); });
 };
@@ -243,10 +261,10 @@ function unlocked(c, i) { return c.playable && (PLAYTEST_UNLOCK_ALL || i === 0 |
 function renderMap() {
   const nodes = $('#h-map .nodes');
   const route = `<svg class="route" viewBox="0 0 100 100" preserveAspectRatio="none"><polyline points="${CHAPTERS.map(c => c.map.join(',')).join(' ')}"/></svg>`;
-  nodes.innerHTML = route + CHAPTERS.map((c, i) => `<div class="node ${i === mapSel ? 'on' : ''} ${unlocked(c, i) ? '' : 'locked'} ${progress.done[c.id] ? 'done' : ''}" style="left:${c.map[0]}%;top:${c.map[1]}%"><i></i><span>${c.num === 0 ? 'P' : c.num}</span>${i === mapSel ? `<em>${c.title}</em><b class="ring"></b>` : ''}</div>`).join('');
+  nodes.innerHTML = route + CHAPTERS.map((c, i) => `<div class="node ${i === mapSel ? 'on' : ''} ${unlocked(c, i) ? '' : 'locked'} ${progress.done[c.id] ? 'done' : ''}" style="left:${c.map[0]}%;top:${c.map[1]}%"><i></i><span>${chLabel(c)}</span>${i === mapSel ? `<em>${c.title}</em><b class="ring"></b>` : ''}</div>`).join('');
   const c = CHAPTERS[mapSel]; const b = progress.best[c.id];
   $('#h-map .mapcard').innerHTML = `<div class="sub">${c.sub}</div><h2>${c.title}</h2><p>${c.blurb}</p>` +
-    (!c.playable ? '<div class="tag">COMING SOON</div>' : !unlocked(c, mapSel) ? '<div class="tag">LOCKED · finish the previous chapter</div>' : b ? `<div class="tag">BEST ${fmt(b.time)} · ◆ ${b.shards}/${b.total} · ✕ ${b.deaths}</div>` : '<div class="tag">PRESS JUMP TO PLAY</div>');
+    (!c.playable ? '<div class="tag">COMING SOON</div>' : !unlocked(c, mapSel) ? '<div class="tag">LOCKED · finish the previous chapter</div>' : b ? `<div class="tag">BEST ${fmt(b.time)} · ✕ ${b.deaths}</div>` : '<div class="tag">PRESS JUMP TO PLAY</div>');
 }
 const mapNav = {};
 function mapStep(inp) {
@@ -257,7 +275,7 @@ function mapStep(inp) {
 }
 
 // ---------------------------------------------------------------- state
-let state = GO ? 'play' : 'title', time = 0, deaths = 0, deadT = 0, curHint = '', shake = 0, irisOpen = 0;
+let state = GO ? 'play' : 'title', time = 0, deaths = 0, deadT = 0, curHint = '', shake = 0, irisOpen = 0, goalLit = false;
 function setState(s) {
   state = s; document.body.classList.toggle('in-menu', s !== 'play' && s !== 'talk'); net.sendPads({ t: 'mode', mode: s });
   document.body.classList.toggle('in-talk', s === 'talk');
@@ -268,7 +286,7 @@ function setState(s) {
 }
 document.body.classList.toggle('in-menu', state !== 'play');
 let room = level.roomAt(level.start.x, level.start.y + 0.5) || level.rooms[0];
-let respawn = { ...level.start }, roomFast = 0, furthest = 0, roomT = 0;
+let respawn = { ...level.start }, roomFast = 0, furthest = 0, roomT = 0, guideMin = 1e9;
 function checkpointToast() { const c = $('#h-cp'); c.classList.remove('on'); void c.offsetWidth; c.classList.add('on'); }
 // wayfinding: where the way on is (the next room's entrance, or the beacon in the last room)
 function guideTarget() {
@@ -280,7 +298,7 @@ camera.position.set(camLook.x, camLook.y + 1.2, CAMZ);
 requestAnimationFrame(() => { loading.classList.remove('shut'); loading.classList.add('open'); }); setTimeout(() => loading.remove(), 1400);
 
 function enterRoom(r) {
-  room = r; roomFast = 0.45; level.t = 0; roomT = 0; // room timers (lava, lightning, gusts) start when you walk in
+  room = r; roomFast = 0.45; level.t = 0; roomT = 0; guideMin = 1e9; // room timers (lava, lightning, gusts) start when you walk in
   // respawn at the spawn point nearest to where you came in, but checkpoints never go backwards:
   // wandering back into an earlier room keeps the newest checkpoint you reached
   const n = level.rooms.indexOf(r) + 1;
@@ -290,8 +308,9 @@ function enterRoom(r) {
     if (n > furthest && furthest > 0) checkpointToast();
     furthest = n;
   }
-  $('#h-room b').textContent = `${CH.num === 0 ? 'P' : CH.num}-${n}`; $('#h-room span').textContent = r.name.toUpperCase();
-  if (state === 'play') startTalk(r.id);
+  $('#h-room b').textContent = `${chLabel(CH)}-${n}`; $('#h-room span').textContent = r.name.toUpperCase();
+  // story chatter only where it earns its place: the tutorial, and the opening line of each chapter
+  if (state === 'play' && (CH_ID === 'prologue' || level.rooms.indexOf(r) === 0)) startTalk(r.id);
 }
 function chapterCard() { const c = $('#h-card'); c.querySelector('.cn').textContent = CH.sub; c.querySelector('.ct').textContent = CH.title; c.classList.remove('hidden', 'on'); void c.offsetWidth; c.classList.add('on'); setTimeout(() => c.classList.add('hidden'), 4200); }
 
@@ -363,7 +382,7 @@ function handleEvents() {
       case 'crystal': audio.pickup(); fx.burst(V3(e.c.x, e.c.y), 0x6dffb4, 30, 7, 0.2); net.haptic('pickup'); break;
       case 'shard': audio.deliver(); fx.burst(V3(e.s.x, e.s.y), 0xffd27a, 60, 9, 0.25); net.haptic('pickup'); break;
       case 'die': deaths++; deadT = 0.75; audio.explode(); net.haptic('boom'); shake = 0.5; fx.burst(V3(player.x, player.y + 0.7), 0x3fe8ff, 70, 12, 0.25); fx.burst(V3(player.x, player.y + 0.7), 0xff4fa8, 40, 8, 0.2); break;
-      case 'goal': if (state === 'play' && !startTalk('goal', () => { state = 'play'; finish(); })) finish(); break;
+      case 'goal': if (state === 'play' && !goalLit) { goalLit = true; stage.lightGoal(); audio.pickup(); net.haptic('pickup'); shake = Math.max(shake, 0.25); fx.burst(V3(level.goal.x, level.goal.y + 4.85), 0xffc060, 90, 12, 0.3); setTimeout(() => { if (state === 'play' && !startTalk('goal', () => { state = 'play'; finish(); })) finish(); }, 1150); } break; // let the beacon flare before the results card
     }
   }
   for (const e of level.moverEvents) { if (e === 'start') { audio.mover?.('start') ?? audio.zap(1); net.haptic('tick'); } if (e === 'slam') { audio.mover?.('slam') ?? audio.land(0.8); shake = Math.max(shake, 0.2); } }
@@ -381,7 +400,7 @@ window.__cine = { rocketLaunch: () => rocketLaunch(audio), warpTunnel: () => war
 function finish() {
   if (state !== 'play') return; state = 'done'; audio.deliver();
   const got = level.shards.filter(s => s.got).length;
-  $('#d-time').textContent = fmt(time); $('#d-stats').textContent = `◆ ${got}/${level.shards.length} SHARDS  ·  ✕ ${deaths} DEATHS`;
+  $('#d-time').textContent = fmt(time); $('#d-stats').textContent = (level.shards.length ? `◆ ${got}/${level.shards.length} SHARDS  ·  ` : '') + `✕ ${deaths} DEATHS`;
   $('#h-done').classList.remove('hidden');
   progress.done[CH_ID] = true;
   const b = progress.best[CH_ID]; if (!b || time < b.time) progress.best[CH_ID] = { time, shards: Math.max(got, b?.shards || 0), total: level.shards.length, deaths };
@@ -400,7 +419,28 @@ const hintText = (t) => t.replace(/\{(\w+)\}/g, (_, k) => `<b>${(TOK[input.lastD
 const STEP = 1 / 120; let acc = 0; const pend = { jump: false, dash: false, hookPress: false };
 const view = Object.create(player);
 let last = performance.now(), manual = false;
-function frame(now) { requestAnimationFrame(frame); const dt = Math.min(1 / 20, Math.max(1e-4, (now - last) / 1000)); last = now; if (!manual) tick(dt, true); }
+// automatic performance mode: if frames run slow for a couple of seconds, drop a quality tier (render resolution, then
+// shadow detail, then shadows off). It steps back up only after a long smooth stretch. ?q=0..3 forces a tier.
+const QT = [{ pr: 1.5, sh: 4096 }, { pr: 1.15, sh: 2048 }, { pr: 0.9, sh: 1024 }, { pr: 0.75, sh: 0 }];
+let qTier = Q.has('q') ? +Q.get('q') : +(localStorage.getItem('tf.q') || 0), qEMA = 16, qSlow = 0, qFast = 0, qLastDown = 0; const qLock = Q.has('q');
+function applyQuality() {
+  qTier = Math.max(0, Math.min(QT.length - 1, qTier | 0)); const t = QT[qTier];
+  renderer.setPixelRatio(Math.min(devicePixelRatio, t.pr)); resize();
+  const sun = lights.sun; renderer.shadowMap.enabled = t.sh > 0; sun.castShadow = t.sh > 0;
+  if (t.sh && sun.shadow.mapSize.x !== t.sh) { sun.shadow.mapSize.set(t.sh, t.sh); sun.shadow.map?.dispose(); sun.shadow.map = null; }
+  scene.traverse(o => { if (o.material) (Array.isArray(o.material) ? o.material : [o.material]).forEach(m => m.needsUpdate = true); });
+  if (!qLock) localStorage.setItem('tf.q', String(qTier));
+}
+if (qTier) applyQuality();
+function frame(now) {
+  requestAnimationFrame(frame); const raw = (now - last) / 1000; const dt = Math.min(1 / 20, Math.max(1e-4, raw)); last = now;
+  if (!manual && !qLock && raw < 0.25 && document.visibilityState === 'visible') {
+    qEMA += (raw * 1000 - qEMA) * 0.04; qSlow = qEMA > 21.5 ? qSlow + raw : 0; qFast = qEMA < 12.5 ? qFast + raw : 0;
+    if (qSlow > 2 && qTier < QT.length - 1) { qTier++; applyQuality(); qSlow = 0; qEMA = 16; qLastDown = now; }
+    else if (qFast > 20 && qTier > 0 && now - qLastDown > 90000) { qTier--; applyQuality(); qFast = 0; qEMA = 16; }
+  }
+  if (!manual) tick(dt, true);
+}
 function physicsStep(inp) {
   const s = { ...inp, jump: pend.jump, dash: pend.dash, hookPress: pend.hookPress }; pend.jump = pend.dash = pend.hookPress = false;
   level.updateMovers(STEP, player);
@@ -410,13 +450,14 @@ function physicsStep(inp) {
   if (!player.dead) {
     const r = level.roomAt(player.x, player.y + 0.7);
     if (r && r !== room) enterRoom(r);
-    else if (!r && player.y < room.y0 - 1) player.die(), handleEvents();
+    else if (!r && player.y < room.y0 - 6) player.die(), handleEvents(); // you drop well out of sight before a fall counts
   }
 }
 function tick(dt, render) {
   U.uTime.value += dt; post.u.uTime.value = U.uTime.value;
   const inp = input.poll(dt);
-  if (state === 'title') mTitle.step(inp);
+  if (phoneAsk) phoneAskStep(inp);
+  else if (state === 'title') mTitle.step(inp);
   else if (state === 'map') mapStep(inp);
   else if (state === 'pause') { mPause.step(inp); if (inp.pause) { setState('play'); inp.pause = false; } }
   else if (state === 'talk') talkStep(dt, inp);
@@ -442,6 +483,8 @@ function tick(dt, render) {
   stage.update(dt, U.uTime.value, player, target);
   hazards.update(dt, U.uTime.value, player, audio, (k) => { shake = Math.max(shake, k); });
   for (const f of decor.userData.floaters || []) f.m.position.y = f.y0 + Math.sin(U.uTime.value * f.sp + f.ph) * 0.6;
+  { const w = player.wind; audio.setWind?.(w ? Math.hypot(w[0], w[1]) / 24 : 0); }
+  for (const b of decor.userData.blink || []) { const k = 0.55 + 0.45 * Math.sin(U.uTime.value * 7); b.pl.intensity = 16 * k; b.lamp.scale.setScalar(0.8 + 0.4 * k); }
   hero.update(dt, view);
   if (lantern) { lantern.position.set(player.x, player.y + 1.2, 2.2); lantern.intensity = (player.dashes > 0 ? 38 : 26) * (1 + Math.sin(U.uTime.value * 7) * 0.03); }
   const handP = hero.handWorld(_v.clone());
@@ -488,7 +531,9 @@ function tick(dt, render) {
   const ht = state === 'play' && h && h.text ? hintText(h.text) : ''; if (ht !== curHint) { curHint = ht; $('#h-hint').innerHTML = ht; $('#h-hint').classList.toggle('on', !!ht); }
   // guide arrow: shows after a while stuck in a room, or right away if you wandered back to an earlier room
   if (state === 'play' && !player.dead) roomT += dt;
-  { const g = $('#h-guide'), back = level.rooms.indexOf(room) + 1 < furthest, tg = state === 'play' && !talk && (back || roomT > 18) ? guideTarget() : null;
+  { const g = $('#h-guide'), back = level.rooms.indexOf(room) + 1 < furthest; let tg = state === 'play' && !talk ? guideTarget() : null;
+    // heading the wrong way: you are clearly further from the way on than you have been in this room
+    if (tg) { const dd = Math.hypot(tg.x - player.x, tg.y - player.y); guideMin = Math.min(guideMin, dd); if (!(back || roomT > 18 || dd > guideMin + 5)) tg = null; }
     if (tg && Math.hypot(tg.x - player.x, tg.y - player.y) > 4) {
       _w.set(player.x, player.y + 0.9, 0).project(camera); const px = (_w.x + 1) / 2 * innerWidth, py = (1 - _w.y) / 2 * innerHeight;
       _w.set(tg.x, tg.y + 0.9, 0).project(camera); const qx = (_w.x + 1) / 2 * innerWidth, qy = (1 - _w.y) / 2 * innerHeight;

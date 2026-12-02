@@ -3,7 +3,7 @@
 const PW = 0.66, PH = 1.4;
 
 // movement profiles: zip blocks rocket; mine carts roll off slowly and build speed; glowcaps grow gently and wilt slowly
-const KIND = { zip: { max: 26, acc: 90, hold: 0.5, back: 5 }, cart: { max: 15, acc: 8, hold: 0.8, back: 3.5 }, grow: { max: 4.2, acc: 10, hold: 1.8, back: 2.2 } };
+const KIND = { zip: { max: 26, acc: 90, hold: 0.5, back: 5 }, cart: { max: 15, acc: 8, hold: 0.8, back: 3.5 }, grow: { max: 4.2, acc: 10, hold: 1.8, back: 2.2 }, slow: { max: 8.5, acc: 13, hold: 0.9, back: 4 } };
 
 class Mover {
   // A zip block: touch it (stand on it or grab it) and it rockets to its target, holds, then crawls home.
@@ -83,7 +83,7 @@ export function levelState(L) {
       for (const s of L.springs) s.t = Math.max(0, s.t - dt);
       for (const p of L.prisms || []) p.t = Math.max(0, p.t - dt);
       for (const k of L.sharks) {
-        if (k.s === 'wait') { if (player && !player.dead && player.x > k.trig && player.x < k.r.x1 && player.y >= k.r.y0 && player.y < k.r.y1) { k.s = 'hunt'; k.x = k.r.x0 - (k.kind === 'wall' ? 1 : 3); k.y = k.lane; k.sp = 0; L.onShark?.(k, 'go'); } continue; }
+        if (k.s === 'wait') { if (player && !player.dead && player.x > k.trig && player.x < k.r.x1 && player.y >= k.r.y0 && player.y < k.r.y1) { k.s = 'hunt'; k.x = k.kind === 'wall' ? k.r.x0 - 1 : Math.max(k.r.x0 - 3, player.x - (k.kind === 'shark' ? 8.5 : 9.5)); k.y = k.kind === 'shark' ? Math.max(k.r.y0 + 2.6, Math.min(k.r.y1 - 2.6, player.y + 0.7)) : k.lane; k.sp = k.kind === 'shark' ? 3.5 : 0; L.onShark?.(k, 'go'); } continue; } // released right behind you
         if (k.s !== 'hunt') continue;
         k.sp = Math.min(k.top, k.sp + 5 * dt); k.x += k.sp * dt;
         if (k.kind !== 'shark') {
@@ -115,7 +115,8 @@ export function levelState(L) {
       return k > 0.01 ? [w[0] * k, w[1] * k] : null;
     },
     // lightning: each rod cycles calm -> warning -> strike
-    boltState(b) { const ph = (((L.t || 0) / b.per + b.ph) % 1 + 1) % 1; return ph > 0.85 ? 'strike' : ph > 0.5 ? 'warn' : 'calm'; },
+    boltPhase(b) { return (((L.t || 0) / b.per + b.ph) % 1 + 1) % 1; },
+    boltState(b) { const ph = L.boltPhase(b); return ph > (b.ts ?? 0.85) ? 'strike' : ph > (b.tw ?? 0.45) ? 'warn' : 'calm'; },
     // rising lava: room.lava = [start height above the room floor, rise speed, delay]
     lavaY(r) { const l = r && r.lava; if (!l) return -1e9; return Math.min(r.y1 - 1, r.y0 + l[0] + l[1] * Math.max(0, (L.t || 0) - l[2])); },
     roomAt(x, y) { for (const r of L.rooms || []) if (x >= r.x0 && x < r.x1 && y >= r.y0 - 0.5 && y < r.y1) return r; return null; },

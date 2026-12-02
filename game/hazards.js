@@ -45,7 +45,8 @@ export function buildHazards(scene, L, envMap) {
     const rod = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.12, 1.6, 8), new THREE.MeshStandardMaterial({ color: 0xc8a060, metalness: 0.9, roughness: 0.3, envMap })); rod.position.set(b.x, b.top + 0.6, 0); g.add(rod);
     const tip = new THREE.Mesh(new THREE.SphereGeometry(0.16, 10, 8), glow(0x8ad8ff, 2)); tip.position.set(b.x, b.top + 1.45, 0); g.add(tip);
     const len = b.top - b.bottom;
-    const warn = new THREE.Mesh(new THREE.PlaneGeometry(0.06, len), new THREE.MeshBasicMaterial({ color: 0x8ad8ff, transparent: true, opacity: 0, depthWrite: false })); warn.position.set(b.x, (b.top + b.bottom) / 2, 0.4); g.add(warn);
+    const wide = theme === 'city' || theme === 'temple'; // jets and flames warn with a ghost of the whole column, lightning with a thin tracer
+    const warn = new THREE.Mesh(new THREE.PlaneGeometry(wide ? b.hw * 2 : 0.06, len), new THREE.MeshBasicMaterial({ color: 0x8ad8ff, transparent: true, opacity: 0, depthWrite: false, blending: wide ? THREE.AdditiveBlending : THREE.NormalBlending })); warn.position.set(b.x, (b.top + b.bottom) / 2, 0.4); g.add(warn);
     // jagged bolt
     const pts = []; for (let i = 0; i <= 14; i++) pts.push(new THREE.Vector3(b.x + (i % 2 ? 0.35 : -0.35) * Math.random(), b.top - (len * i) / 14, 0.4));
     const gas = theme === 'city' || theme === 'temple', fire = theme === 'temple';
@@ -58,14 +59,14 @@ export function buildHazards(scene, L, envMap) {
         void main(){ float x = abs(vUv.x - 0.5) * 2.0; float fl = n(vec2(vUv.x * 6.0, vUv.y * 9.0 + uT * 14.0)) * 0.6 + n(vec2(vUv.x * 13.0, vUv.y * 20.0 + uT * 22.0)) * 0.4;
           float core = smoothstep(1.0, 0.15, x + fl * 0.45); vec3 c = mix(vec3(0.9, 0.16, 0.02), vec3(1.0, 0.62, 0.18), core * core);
           gl_FragColor = vec4(c * core * 0.55, core); }` }) : null;
-    const bolt = fire ? new THREE.Mesh(new THREE.PlaneGeometry(1.5, len), fireMat) : gas ? new THREE.Mesh(new THREE.CylinderGeometry(0.45, 0.7, len, 12, 1, true), new THREE.MeshBasicMaterial({ color: new THREE.Color(fire ? 0xff7a28 : 0x7ad830).multiplyScalar(fire ? 1.5 : 0.55), transparent: true, opacity: fire ? 0.7 : 0.32, depthWrite: false, side: THREE.DoubleSide }))
+    const bolt = fire ? new THREE.Mesh(new THREE.PlaneGeometry(b.hw * 2.15, len), fireMat) : gas ? new THREE.Mesh(new THREE.CylinderGeometry(0.45, 0.7, len, 12, 1, true), new THREE.MeshBasicMaterial({ color: new THREE.Color(fire ? 0xff7a28 : 0x7ad830).multiplyScalar(fire ? 1.5 : 0.55), transparent: true, opacity: fire ? 0.7 : 0.32, depthWrite: false, side: THREE.DoubleSide }))
       : new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), 40, 0.09, 5), glow(theme === 'space' ? 0xff4a6a : 0xdff4ff, 6));
     if (gas) { bolt.position.set(b.x, (b.top + b.bottom) / 2, 0.3); rod.visible = false; tip.visible = false; }
     bolt.visible = false; g.add(bolt);
     const flash = new THREE.PointLight(fire ? 0xff8a30 : gas ? 0x8aff40 : theme === 'space' ? 0xff4a6a : 0xaad8ff, 0, 18, 2); flash.position.set(b.x, (b.top + b.bottom) / 2, 2); g.add(flash);
     if (gas) warn.material.color.set(fire ? 0xffb060 : 0x9aff40);
     if (fireMat) bolt.onBeforeRender = () => { fireMat.uniforms.uT.value = performance.now() / 1000; };
-    return { b, tip, warn, bolt, flash, gas, last: 'calm' };
+    return { b, tip, warn, bolt, flash, gas, wide, last: 'calm', blink: false };
   });
 
   // ---- lanterns (light the dark caves)
@@ -133,11 +134,11 @@ export function buildHazards(scene, L, envMap) {
         float w = 0.05 * sin(x * 1.7 + uT * 2.1) + 0.03 * sin(x * 3.9 - uT * 2.9) + 0.02 * sin(x * 7.3 + uT * 4.0);
         for (int i = 0; i < 6; i++) { float age = uT - uRip[i].y; if (age > 0.0 && age < 4.0) { float dx = x - uRip[i].x; w += uRip[i].z * exp(-age * 1.4) * exp(-abs(dx) * 0.45) * sin(abs(dx) * 4.2 - age * 9.0); } }
         float sy = vTop + w, dy = vP.y - sy;
-        float line = smoothstep(0.07, 0.0, abs(dy));
+        float line = smoothstep(0.05, 0.0, abs(dy)) * (0.55 + 0.45 * sin(x * 2.3 + uT * 1.3) * sin(x * 0.7 - uT * 0.6)); // a broken glint, not a laser line
         float under = dy < 0.0 ? exp(dy * 3.2) * 0.32 : 0.0;
         float sheen = dy > 0.0 ? exp(-dy * 18.0) * 0.25 : 0.0;
-        vec3 col = vec3(0.75, 0.97, 1.0) * (line * 1.6 + sheen) + vec3(0.3, 0.75, 0.85) * under;
-        gl_FragColor = vec4(col, clamp(line * 0.9 + under + sheen, 0.0, 1.0)); }`,
+        vec3 col = vec3(0.62, 0.9, 0.96) * (line * 0.7 + sheen) + vec3(0.3, 0.75, 0.85) * under;
+        gl_FragColor = vec4(col, clamp(line * 0.6 + under + sheen, 0.0, 1.0)); }`,
   });
   const SOLIDC = '#GIcX=-MBH'; const isSolid = (c) => c && SOLIDC.includes(c);
   for (const r of wetRooms) {
@@ -177,12 +178,12 @@ export function buildHazards(scene, L, envMap) {
   const boulderObj = (k) => {
     const grp = new THREE.Group(); grp.visible = false; group.add(grp);
     const g = new THREE.IcosahedronGeometry(1.32, 3); const pa = g.attributes.position;
-    for (let i = 0; i < pa.count; i++) { const x = pa.getX(i), y = pa.getY(i), z = pa.getZ(i); const f = 1 + 0.07 * (Math.sin(x * 3.1) + Math.cos(y * 3.7 + 1) + Math.sin(z * 4.3 + 2)) / 3; pa.setXYZ(i, x * f, y * f, z * f); }
+    for (let i = 0; i < pa.count; i++) { const x = pa.getX(i), y = pa.getY(i), z = pa.getZ(i); const f = 1 + 0.16 * (Math.sin(x * 3.1) + Math.cos(y * 3.7 + 1) + Math.sin(z * 4.3 + 2)) / 3 + 0.05 * Math.sin(x * 9.3 + y * 7.1 + z * 8.2); pa.setXYZ(i, x * f, y * f, z * f); }
     g.computeVertexNormals();
-    const stone = new THREE.Mesh(g, new THREE.MeshStandardMaterial({ color: 0x8c7c62, roughness: 0.95, flatShading: true })); stone.castShadow = true; grp.add(stone);
-    const band = new THREE.Mesh(new THREE.TorusGeometry(1.33, 0.07, 6, 40), new THREE.MeshStandardMaterial({ color: 0xffa040, emissive: 0xff7a1a, emissiveIntensity: 2.2 })); stone.add(band);
+    const stone = new THREE.Mesh(g, new THREE.MeshStandardMaterial({ color: 0x70745a, roughness: 1, flatShading: true })); stone.castShadow = true; grp.add(stone);
+    const band = new THREE.Mesh(new THREE.TorusGeometry(1.3, 0.06, 6, 40), new THREE.MeshStandardMaterial({ color: 0x2a3a2c, emissive: 0x39c98a, emissiveIntensity: 1.1 })); // a carved channel, faintly alight stone.add(band);
     const band2 = band.clone(); band2.rotation.y = Math.PI / 2; stone.add(band2);
-    const light = new THREE.PointLight(0xff8a30, 12, 9, 2); grp.add(light);
+    const light = new THREE.PointLight(0xffd9a0, 5, 9, 2); light.position.set(0.6, 1.2, 2.4); grp.add(light);
     return { k, grp, stone, ...tripwire(k), was: 'wait', ph: 0 };
   };
   const avalancheObj = (k) => {
@@ -219,7 +220,11 @@ export function buildHazards(scene, L, envMap) {
     const float = new THREE.Mesh(new THREE.SphereGeometry(0.22, 12, 8), glow(0xff5a3a, 3)); float.position.set(k.trig, (k.r.y0 + k.r.y1) / 2 + 0.6, -0.35); wire.add(float);
     // painted shark (blocks/shark.png, facing right) replaces the built one when the art exists
     { const im = new Image(); im.onload = () => { const t = new THREE.Texture(im); t.colorSpace = THREE.SRGBColorSpace; t.needsUpdate = true; for (const c of [...grp.children]) c.visible = false;
-        const w = 4.4, h = w * im.height / im.width; const pl = new THREE.Mesh(new THREE.PlaneGeometry(w, h), new THREE.MeshBasicMaterial({ map: t, transparent: true, alphaTest: 0.05 })); pl.position.set(-0.35, 0, 0.2); grp.add(pl); }; im.src = '/tetherfall/layers/blocks/shark.png'; }
+        const w = 4.4, h = w * im.height / im.width; const flex = { value: 0 };
+        // the body swims: a travelling wave bends the painting, strongest at the tail, with a slight roll
+        const mat = new THREE.MeshBasicMaterial({ map: t, transparent: true, alphaTest: 0.05 });
+        mat.onBeforeCompile = (sh) => { sh.uniforms.uPh = flex; sh.vertexShader = 'uniform float uPh;\n' + sh.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\n float tw = smoothstep(1.6, -2.2, position.x); transformed.y += sin(uPh - position.x * 1.5) * 0.2 * tw * tw; transformed.x += cos(uPh - position.x * 1.5) * 0.05 * tw;'); };
+        const pl = new THREE.Mesh(new THREE.PlaneGeometry(w, h, 40, 1), mat); pl.position.set(-0.35, 0, 0.2); grp.add(pl); grp.userData.flex = flex; }; im.src = '/tetherfall/layers/blocks/shark.png'; }
     return { k, grp, tail, body, wire, float, was: 'wait', ph: 0 };
   });
   // ---- schools of small fish drifting through the flooded rooms (background life; they scatter from the runner)
@@ -273,7 +278,7 @@ export function buildHazards(scene, L, envMap) {
         o.grp.visible = k.s === 'hunt';
         if (k.s === 'hunt' && k.kind === 'boulder') { o.grp.position.set(k.x, k.y, 0.1); o.stone.rotation.z -= k.sp * dt / 1.32; if (player && Math.random() < dt * 8) shakeFn?.(Math.max(0, 0.22 - Math.abs(player.x - k.x) * 0.012)); continue; }
         if (k.s === 'hunt' && k.kind === 'wall') { o.grp.position.set(k.x, k.r.y0, 0); for (const p of o.puffs) { p.ph += dt * 2.6; p.m.position.y = p.y0 + Math.sin(p.ph) * 0.35; p.m.rotation.z -= dt * (2.5 + p.r); p.m.rotation.x += dt * 0.7; } if (player && Math.random() < dt * 10) shakeFn?.(Math.max(0, 0.3 - Math.abs(player.x - k.x) * 0.015)); continue; }
-        if (k.s === 'hunt') { o.ph += dt * (4 + k.sp * 0.9); o.grp.position.set(k.x - 1.25, k.y, 0.35); o.tail.rotation.y = Math.sin(o.ph) * 0.55; o.body.rotation.y = Math.sin(o.ph - 0.8) * 0.06; o.grp.rotation.z = Math.max(-0.35, Math.min(0.35, ((player?.y ?? k.y) + 0.7 - k.y) * 0.25)); }
+        if (k.s === 'hunt') { o.ph += dt * (4 + k.sp * 0.9); if (o.grp.userData.flex) o.grp.userData.flex.value = o.ph; o.grp.position.set(k.x - 1.25, k.y, 0.35); o.tail.rotation.y = Math.sin(o.ph) * 0.55; o.body.rotation.y = Math.sin(o.ph - 0.8) * 0.06; o.grp.rotation.z = Math.max(-0.35, Math.min(0.35, ((player?.y ?? k.y) + 0.7 - k.y) * 0.25)); }
       }
       if (player && player.inWater !== wasWet) { rippleAt(player.x, t, Math.min(0.32, 0.08 + Math.abs(player.vy) / 60)); wasWet = player.inWater; }
       else if (player && player.inWater && !player.headUnder && Math.abs(player.vx) > 3 && Math.random() < dt * 3) rippleAt(player.x, t, 0.06);
@@ -281,10 +286,14 @@ export function buildHazards(scene, L, envMap) {
       for (const b of belts) b.t.offset.x += b.dir * dt * 1.5;
       for (const o of bolts) {
         const s = L.boltState(o.b);
-        o.warn.material.opacity = s === 'warn' ? (0.25 + 0.35 * (Math.sin(t * 40) > 0 ? 1 : 0)) : 0;
-        o.bolt.visible = s === 'strike'; o.flash.intensity = s === 'strike' ? (o.gas ? 25 : 60) + Math.random() * 40 : 0;
+        // warning: four clear blinks that speed up, like crossing lights before the train, then it fires
+        let on = false; if (s === 'warn') { const tw = o.b.tw ?? 0.45, w = (L.boltPhase(o.b) - tw) / ((o.b.ts ?? 0.85) - tw); on = ((w * w * 0.5 + w * 0.5) * 4) % 1 > 0.45; }
+        o.warn.material.opacity = s === 'warn' ? (on ? (o.wide ? 0.34 : 0.7) : (o.wide ? 0.04 : 0.12)) : 0;
+        if (on && !o.blink) { const d = Math.abs(o.b.x - player.x); if (d < 16) audio.play?.('jump', 0.07 * (1 - d / 16), 2.4); }
+        o.blink = on;
+        o.bolt.visible = s === 'strike'; o.flash.intensity = s === 'strike' ? (o.gas ? 25 : 60) + Math.random() * 40 : on ? 9 : 0;
         o.tip.material.color.setRGB(0.55, 0.85, 1).multiplyScalar(s === 'warn' ? 4 + Math.sin(t * 30) * 2 : s === 'strike' ? 8 : 1.5);
-        if (o.gas && s === 'strike') { o.bolt.scale.x = o.bolt.scale.z = 0.8 + Math.sin(t * 20) * 0.15; o.flash.intensity *= 0.3; }
+        if (o.gas && s === 'strike') { if (!o.bolt.material.uniforms) o.bolt.scale.x = o.bolt.scale.z = 0.8 + Math.sin(t * 20) * 0.15; o.flash.intensity *= 0.3; }
         if (s === 'strike' && o.last !== 'strike') { const d = Math.abs(o.b.x - player.x); if (d < 30) { if (o.gas) audio.play?.('launch', 0.4 * Math.max(0.3, 1 - d / 30), 0.6); else { audio.thunder?.(0, Math.max(0.3, 1 - d / 30)); shakeFn?.(0.25 * Math.max(0.2, 1 - d / 20)); } } }
         o.last = s;
       }

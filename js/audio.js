@@ -42,10 +42,49 @@ export class Audio {
     this.rain.g.gain.value = 0; this.rainLow.g.gain.value = 0; this.buf = this.buf || {};
     const names = ['jump', 'dash', 'land', 'death', 'attach', 'moverstart', 'release', 'shard', 'crystal', 'crumble', 'spring', 'goal', 'ui', 'slam', 'launch', 'walljump'];
     await Promise.all(names.map(async n => { try { const r = await fetch(`/tetherfall/assets/sfx/${n}.mp3`); this.buf[n] = await this.ctx.decodeAudioData(await r.arrayBuffer()); } catch { } }));
-    // ambience bed
-    try { const r = await fetch(`/tetherfall/assets/sfx/${({ desert: 'amb-desert', temple: 'amb-temple' })[theme] || 'amb-wind'}.mp3`); const b = await this.ctx.decodeAudioData(await r.arrayBuffer()); const src = this.ctx.createBufferSource(); src.buffer = b; src.loop = true; const g = this.ctx.createGain(); g.gain.value = 0.55; src.connect(g); g.connect(this.master); src.start(); } catch { }
+    // ambience: each place has its own bed. Wind is only heard where the air is actually moving (setWind).
+    const loop = async (file, gain) => { try { const r = await fetch(`/tetherfall/assets/sfx/${file}.mp3`); const b = await this.ctx.decodeAudioData(await r.arrayBuffer()); const src = this.ctx.createBufferSource(); src.buffer = b; src.loop = true; const g = this.ctx.createGain(); g.gain.value = gain; src.connect(g); g.connect(this.master); src.start(); return g; } catch { return null; } };
+    if (theme === 'desert') loop('amb-desert', 0.4); else if (theme === 'temple') loop('amb-temple', 0.4);
+    this.windBed = await loop('amb-wind', 0);
+    this.ambience(theme);
     // chapter music dropped in by the artist (Downloads/Tetherfall Assets/music/<id>.mp3) replaces the generative score
     if (this.musicUrl) { try { const r = await fetch(this.musicUrl); if (r.ok) { const b = await this.ctx.decodeAudioData(await r.arrayBuffer()); this.musicOff = true; const src = this.ctx.createBufferSource(); src.buffer = b; src.loop = true; src.connect(this.musicBus); src.start(); } } catch { } }
+  }
+  // how hard the wind is blowing where the runner stands, 0..1 (gusts fade in and out)
+  setWind(k) { if (this.windBed && this.ctx) this.windBed.gain.setTargetAtTime(Math.min(1, Math.max(0, k)) * 0.28, this.ctx.currentTime, 0.35); }
+  // synthesized beds: quiet, place-specific, with occasional small events (drips, bubbles, birds, pings)
+  ambience(theme) {
+    if (this.ambOn || !this.ctx) return; this.ambOn = true; const ctx = this.ctx;
+    const bed = (gain, filters) => this.loopNoise(gain, filters);
+    const drone = (f, vol, type = 'sine') => { const o = ctx.createOscillator(); o.type = type; o.frequency.value = f; const g = ctx.createGain(); g.gain.value = vol; o.connect(g); g.connect(this.master); o.start(); return o; };
+    const every = (min, max, fn) => { const go = () => { if (ctx.state === 'running' && document.visibilityState === 'visible') fn(); setTimeout(go, (min + Math.random() * (max - min)) * 1000); }; setTimeout(go, min * 1000); };
+    const R = (a, b) => a + Math.random() * (b - a);
+    if (theme === 'ocean') { // muffled deep water, slow swell, bubbles
+      const b = bed(0.2, [{ type: 'lowpass', f: 260 }]); const l = ctx.createOscillator(); l.frequency.value = 0.13; const lg = ctx.createGain(); lg.gain.value = 0.07; l.connect(lg); lg.connect(b.g.gain); l.start();
+      drone(46, 0.035);
+      every(1.2, 4.5, () => { const n = 2 + Math.floor(Math.random() * 4); for (let i = 0; i < n; i++) { const f = R(500, 1100); this.tone('sine', f, f * 1.9, 0.07, 0.035, this.sfx, i * R(0.05, 0.11)); } });
+    } else if (theme === 'caves') { // near silence, a low breath of air, water dripping somewhere
+      bed(0.05, [{ type: 'lowpass', f: 140 }]);
+      every(1.4, 5, () => { const f = R(1300, 2300); this.tone('sine', f, f * 0.8, 0.09, 0.05); if (Math.random() < 0.4) this.tone('sine', f * 0.75, f * 0.6, 0.08, 0.03, this.sfx, 0.16); });
+    } else if (theme === 'canopy') { // leaves, insects, birds calling
+      bed(0.028, [{ type: 'bandpass', f: 3600, q: 0.6 }]); bed(0.02, [{ type: 'highpass', f: 6500 }]);
+      every(1.5, 5, () => { const base = R(2200, 4200), n = 2 + Math.floor(Math.random() * 4), d = R(0.09, 0.16); for (let i = 0; i < n; i++) this.tone('sine', base * R(0.95, 1.05), base * R(1.15, 1.5), 0.07, 0.03, this.sfx, i * d); });
+      every(6, 14, () => { const f = R(700, 1100); this.tone('sine', f, f * 0.7, 0.35, 0.03); this.tone('sine', f * 0.9, f * 0.62, 0.4, 0.025, this.sfx, 0.45); });
+    } else if (theme === 'sky') { // open, bright air and far-off chimes
+      bed(0.03, [{ type: 'bandpass', f: 900, q: 0.4 }]);
+      every(3, 8, () => { const notes = [880, 987.8, 1174.7, 1318.5, 1568], n = 1 + Math.floor(Math.random() * 3); for (let i = 0; i < n; i++) { const f = notes[Math.floor(Math.random() * notes.length)]; this.tone('sine', f, f, 0.9, 0.022, this.sfx, i * R(0.18, 0.4)); } });
+    } else if (theme === 'space') { // the station's hull: deep hum, the odd electronic tick
+      drone(55, 0.05); drone(82.6, 0.03); drone(110.4, 0.012, 'triangle'); bed(0.012, [{ type: 'highpass', f: 5000 }]);
+      every(4, 11, () => { const f = R(1400, 2600); this.tone('square', f, f, 0.03, 0.012); if (Math.random() < 0.5) this.tone('square', f * 1.5, f * 1.5, 0.03, 0.01, this.sfx, 0.09); });
+    } else if (theme === 'planet') { // alien stillness: a slow shimmering chord
+      drone(98, 0.035); drone(146.8, 0.02); drone(196.5, 0.012);
+      every(3, 7, () => { const f = [392, 440, 587.3, 659.3][Math.floor(Math.random() * 4)]; this.tone('sine', f, f * 1.01, 1.6, 0.02); });
+    } else if (theme === 'snow') { // cold, thin air (the gusts themselves come from setWind)
+      bed(0.02, [{ type: 'bandpass', f: 1400, q: 0.5 }]);
+    } else if (theme === 'city' || !theme) { // a dead city at dusk: distant low rumble, metal ticking as it cools
+      bed(0.07, [{ type: 'lowpass', f: 110 }]); drone(61, 0.018);
+      every(3, 9, () => { const f = R(260, 520); this.tone('triangle', f, f * 0.96, 0.25, 0.02); });
+    }
   }
   play(n, vol = 1, rate = 1, jitter = 0.06) {
     const b = this.buf?.[n]; if (!b || !this.ctx) return false;

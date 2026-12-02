@@ -69,7 +69,9 @@ const KINDS = {
 
 // world-space UV material for platform faces (front uses xy, top xz, sides zy) so textures never stretch
 // top faces (the walkable surface seen in depth) take the biome's ground: snow, sand, moss, metal
-const TOPS = { snow: [0xeef4ff, 0.85], desert: [0xd8955a, 0.45], canopy: [0x58882e, 0.6], sky: [0x78a046, 0.55], ocean: [0x5a8a7a, 0.3], temple: [0x6a8a40, 0.35], space: [0xa0a4b0, 0.2], planet: [0xb08ae0, 0.25] };
+const FOOTED = new Set(['desert', 'snow', 'temple', 'city', 'planet', 'ocean']);
+const SOLIDS0 = new Set(['#', 'G', 'c', 'I', 'M', '-', '=']);
+const TOPS = { snow: [0xeef4ff, 0.85], desert: [0xd8955a, 0.45], canopy: [0x58882e, 0.6], sky: [0xe6e2f4, 0.4], ocean: [0x5a8a7a, 0.3], temple: [0x6a8a40, 0.35], space: [0xa0a4b0, 0.2], planet: [0xb08ae0, 0.25] };
 function wallMaterial(map, envMap, theme) {
   const [tc, tk] = TOPS[theme] || [0xffffff, 0]; const TC = new THREE.Color(tc);
   const m = new THREE.MeshStandardMaterial({ map, roughness: 0.88, metalness: 0.05, envMap, envMapIntensity: 0.45 });
@@ -153,7 +155,7 @@ export async function buildDecor(scene, L, stage, envMap) {
   async function ledgeCaps() {
     // hand-picked ledge bands per chapter: [file, end fraction]. Each ledge gets ONE composed painting sized to it exactly:
     // the art's own left end + its middle tiled (mirrored, feathered seams) + its right end, so edges land on the ledge corners.
-    const CAPS = { sky: [['0.png', 0.2], ['1.png', 0.22]], caves: [['1.png', 0.18], ['30.png', 0.16]], ocean: [['0.png', 0.16]], space: [['10.png', 0.14], ['86.png', 0.12]], temple: [['74.png', 0.1]], canopy: [['50.png', 0.12], ['4.png', 0.12]], snow: [['49.png', 0.16], ['50.png', 0.16]] }[theme];
+    const CAPS = { sky: [['41.png', 0.2], ['42.png', 0.2], ['44.png', 0.22]], caves: [['1.png', 0.18], ['30.png', 0.16]], ocean: [['0.png', 0.16]], space: [['10.png', 0.14], ['86.png', 0.12]], temple: [['74.png', 0.1]], canopy: [['50.png', 0.12], ['4.png', 0.12]], snow: [['49.png', 0.16], ['50.png', 0.16]] }[theme];
     if (!CAPS) return false;
     const srcs = (await Promise.all(CAPS.map(([f, e]) => new Promise(res => { const i = new Image(); i.onload = () => res({ img: i, e }); i.onerror = () => res(null); i.src = `/tetherfall/layers/cut/${theme}/${f}`; })))).filter(Boolean);
     if (!srcs.length) return false;
@@ -258,7 +260,7 @@ export async function buildDecor(scene, L, stage, envMap) {
   // caves: the painted stalagmite / stalactite cut-outs ARE the spikes. Each run of spike tiles is filled edge to edge
   // with pieces scaled to fit it exactly, so the art matches the hitbox; dimmer copies stand behind for depth.
   // (the drowned sea does the same with painted sea urchins, one per spike tile)
-  const PAINTED = { caves: { up: ['hi-up-1', 'hi-up-2', 'hi-up-3'], down: ['hi-down-1', 'hi-down-2', 'hi-down-3'], per: 2, glow: 0.42 }, ocean: { up: ['42'], down: null, per: 1, glow: 0.55 } }[theme];
+  const PAINTED = { caves: { up: ['hi-up-1', 'hi-up-2', 'hi-up-3'], down: ['hi-down-1', 'hi-down-2', 'hi-down-3'], per: 2, glow: 0.42 }, ocean: { up: ['42'], down: null, per: 1, glow: 0.55 }, sky: { up: ['58'], down: null, per: 1.6, glow: 0.5 } }[theme];
   const rockTeeth = !!PAINTED && !ownSpikes;
   if (rockTeeth && L.spikes.length) {
     const ld = f => new Promise(res => { const i = new Image(); i.onload = () => res(i); i.onerror = () => res(null); i.src = `/tetherfall/layers/cut/${theme}/${f}.png`; });
@@ -338,8 +340,11 @@ export async function buildDecor(scene, L, stage, envMap) {
                 group.add(m); at += w; n -= w;
               }
             } else {
-              const n = seg.length; const m = new THREE.Mesh(new THREE.PlaneGeometry(1, n * row.s + 0.1), matFor(wall, row.sh)); if (dir === 'left') m.scale.x = -1;
-              m.position.set(seg[0].x + 0.5, seg[0].y + n / 2, row.z); group.add(m);
+              // thorns grow straight out of the wall face: the floor art turned on its side, one piece per tile, its base
+              // sunk into the wall (the old double-sided trap strip hovered beside the wall and pointed both ways)
+              for (let k = 0; k < seg.length; k++) { const p = up[rng() < 0.5 ? 0 : 1]; const h = Math.min(1.15, Math.max(0.75, 1 / p.aspect)) * row.s * R(0.92, 1.08);
+                const m = new THREE.Mesh(new THREE.PlaneGeometry(1.12, h), matFor(p, row.sh)); m.rotation.z = dir === 'left' ? Math.PI / 2 : -Math.PI / 2; if (rng() < 0.5) m.scale.x = -1;
+                m.position.set(dir === 'left' ? seg[0].x + 1 - h / 2 + 0.12 : seg[0].x + h / 2 - 0.12, seg[0].y + k + 0.5, row.z); group.add(m); }
             }
           }
         }
@@ -399,7 +404,11 @@ export async function buildDecor(scene, L, stage, envMap) {
   const any = sprites.hang.length + sprites.ground.length + sprites.wall.length + sprites.banner.length;
   // ground pieces on tops, behind the play plane so they never hide hazards
   for (const r of visTops) for (let x = r.x0 + R(0.5, 3); x < r.x1 - 0.5; x += R(3, 7)) {
-    if (sprites.ground.length && rng() < 0.6) { const sp = pick(sprites.ground); spriteMesh(sp, R(0.9, 2.0), x, r.y - 0.05, R(-0.6, -2.5), rng() < 0.5); }
+    if (sprites.ground.length && rng() < 0.6) { const sp = pick(sprites.ground); let h = R(0.9, 2.0); const hw = h * sp.aspect / 2;
+      let room = 0; while (room < 6 && !SOLIDS0.has(L.grid[r.y + room]?.[Math.floor(x)])) room++;
+      let clear = x - hw >= r.x0 && x + hw <= r.x1 && room >= 2; for (let xx = Math.floor(x - hw); clear && xx <= Math.floor(x + hw); xx++) { const c = L.grid[r.y]?.[xx]; if (c === '^' || c === 's' || c === 'M') clear = false; }
+      if (!clear) continue; h = Math.min(h, room - 0.3);
+      const nearEnd = Math.min(x - r.x0, r.x1 - x) < 2.5; spriteMesh(sp, h, x, r.y - 0.05, nearEnd ? R(-0.3, -0.8) : R(-0.6, -2.5), rng() < 0.5); }
   }
   // hanging pieces under ledges
   for (const u of visUnders) for (let x = u.x0 + R(0.5, 2); x < u.x1 - 0.3; x += R(2.5, 6)) {
@@ -424,16 +433,35 @@ export async function buildDecor(scene, L, stage, envMap) {
     if (cols.length) { const im = new THREE.InstancedMesh(cyl, colM, cols.length); const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), pv = new THREE.Vector3(), sc = new THREE.Vector3();
       cols.forEach(([x, y, h, r], i) => { q.setFromEuler(new THREE.Euler(0, rng() * 6, 0)); pv.set(x, y, -2.6); sc.set(r, h, r * 1.1); m4.compose(pv, q, sc); im.setMatrixAt(i, m4); }); im.frustumCulled = false; im.receiveShadow = true; group.add(im); }
   }
-  // ---- rocky undersides: floating islands taper to a point; cave ceilings drip stalactites
-  if (theme === 'sky' || theme === 'caves') {
-    const coneG = new THREE.ConeGeometry(1, 1, 6); coneG.rotateX(Math.PI); coneG.translate(0, -0.5, 0);
-    const rockM = new THREE.MeshStandardMaterial({ color: theme === 'sky' ? 0x6e665e : 0x2e2e38, roughness: 0.95, flatShading: true });
-    const list = []; for (const u of visUnders) { const w = u.x1 - u.x0; for (let k = 0; k < Math.max(1, Math.round(w / 2.5)); k++) list.push([R(u.x0 + 0.4, u.x1 - 0.4), u.y, Math.min(w * 0.35, R(0.5, 1.4)), R(1.2, theme === 'sky' ? 4.5 : 2.8)]); }
-    if (list.length) {
-      const im = new THREE.InstancedMesh(coneG, rockM, list.length); const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), p = new THREE.Vector3(), sc = new THREE.Vector3();
-      list.forEach(([x, y, r, h], i) => { q.setFromEuler(new THREE.Euler(0, rng() * 3, R(-0.08, 0.08))); p.set(x, y + 0.05, R(-2.5, 0.2)); sc.set(r, h, r); m4.compose(p, q, sc); im.setMatrixAt(i, m4); });
-      im.castShadow = true; im.frustumCulled = false; group.add(im);
-    }
+  // ---- mine-cart obstacles: every lone rock over the track wears a striped barricade and a warning lamp
+  { const carts = (L.movers || []).filter(m => m.kind === 'cart');
+    if (carts.length) { const im = new Image(); im.onload = () => { const t = tex(im, false); const asp = im.width / im.height;
+        const mat = new THREE.MeshStandardMaterial({ map: t, alphaTest: 0.4, emissive: 0xffffff, emissiveMap: t, emissiveIntensity: 0.9, roughness: 0.8 });
+        for (const m of carts) { const y = m.y0 + m.h; for (let x = Math.floor(Math.min(m.x0, m.x0 + m.dx)); x < Math.max(m.x0, m.x0 + m.dx) + m.w; x++) {
+          if (L.grid[y]?.[x] !== '#' || L.grid[y]?.[x - 1] === '#' || L.grid[y]?.[x + 1] === '#' || L.grid[y + 1]?.[x] === '#') continue;
+          const b = new THREE.Mesh(new THREE.PlaneGeometry(1.7, 1.7 / asp), mat); b.position.set(x + 0.5, y + 0.85 / asp, FRONT + 0.2); group.add(b);
+          const lamp = new THREE.Mesh(new THREE.SphereGeometry(0.16, 10, 8), new THREE.MeshBasicMaterial({ color: new THREE.Color(0xff5a20).multiplyScalar(4) })); lamp.position.set(x + 0.5, y + 1.45, FRONT + 0.25); group.add(lamp);
+          const pl = new THREE.PointLight(0xff6a2a, 16, 7, 2); pl.position.set(x + 0.5, y + 1.6, 1.8); group.add(pl); group.userData.blink = (group.userData.blink || []).concat([{ lamp, pl }]); } } };
+      im.src = '/tetherfall/layers/cut/caves/81.png'; } }
+  // ---- undersides. Sky: soft cloud puffs billow under every ledge. Caves: painted stalactites hang far back in the
+  // dark as scenery (dim and behind the play plane, so they never read as something you can hit)
+  if (theme === 'sky') {
+    const puffG = new THREE.IcosahedronGeometry(1, 2), puffM = new THREE.MeshStandardMaterial({ color: 0xd6d2ea, emissive: 0xffd9e6, emissiveIntensity: 0.05, roughness: 1 });
+    const list = []; for (const u of visUnders) { const w = u.x1 - u.x0; for (let k = 0; k < Math.max(2, Math.round(w / 1.3)); k++) list.push([R(u.x0 + 0.2, u.x1 - 0.2), u.y - R(0.0, 0.45), R(0.55, 1.15)]); }
+    // billowy rims: small puffs hug every top edge (kept just under the walking line so feet stay visible) and both ends
+    for (const t of visTops) { const w = t.x1 - t.x0; for (let x = t.x0 - 0.1; x <= t.x1 + 0.1; x += R(0.45, 0.8)) list.push([x, t.y - R(0.32, 0.5), R(0.34, 0.55), R(0.55, 1.0)]);
+      for (const ex of [t.x0 - 0.15, t.x1 + 0.15]) for (let k = 0; k < 3; k++) list.push([ex + R(-0.15, 0.15), t.y - 0.5 - k * R(0.5, 0.8), R(0.4, 0.7), R(0.2, 0.9)]); }
+    if (list.length) { const im = new THREE.InstancedMesh(puffG, puffM, list.length); const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), p = new THREE.Vector3(), sc = new THREE.Vector3();
+      list.forEach(([x, y, r, z], i) => { p.set(x, y, z ?? R(-2.2, 0.5)); sc.set(r * 1.25, r * 0.72, r); m4.compose(p, q, sc); im.setMatrixAt(i, m4); }); im.frustumCulled = false; group.add(im); }
+  }
+  if (theme === 'caves') {
+    const ld = f => new Promise(res => { const i = new Image(); i.onload = () => res(i); i.onerror = () => res(null); i.src = `/tetherfall/layers/cut/caves/${f}.png`; });
+    const arts = (await Promise.all(['hi-down-1', 'hi-down-2', 'hi-down-3'].map(ld))).filter(Boolean).map(img => ({ t: tex(img, false), aspect: img.width / img.height }));
+    if (arts.length) { const mats = arts.map(a => new THREE.MeshStandardMaterial({ map: a.t, alphaTest: 0.4, color: 0x4a4658, roughness: 1, side: THREE.DoubleSide }));
+      for (const u of visUnders) { const w = u.x1 - u.x0; if (w < 3) continue;
+        for (let x = u.x0 + R(1, 2.5); x < u.x1 - 1; x += R(3.5, 7)) { const k = Math.floor(rng() * arts.length), ww = R(1.6, 2.8), hh = ww / arts[k].aspect;
+          let room = 0; while (room < 8 && !SOLIDS0.has(L.grid[u.y - 1 - room]?.[Math.floor(x)])) room++; if (room < hh + 2.5) continue;
+          const m = new THREE.Mesh(new THREE.PlaneGeometry(ww, hh), mats[k]); m.position.set(x, u.y - hh / 2 + 0.15, R(-3.2, -5.5)); if (rng() < 0.5) m.scale.x = -1; group.add(m); } } }
   }
 
   // ---- asset sheets: every sprite is sorted by shape (hanging / ground / floating) and scattered by rule
@@ -449,7 +477,7 @@ export async function buildDecor(scene, L, stage, envMap) {
   // hand-curated: never scatter props that read as hazards (spikes, saws, maces, arrows), banners, or cut-off fragments
   // the alien planet borrows only glowing crystals and fungi from the cave and station art
   const PLANET_KEEP = { caves: ['10.png', '14.png', '17.png', '19.png', '20.png', '23.png', '37.png', '39.png', '44.png', '50.png', '100.png', '101.png', '102.png', '103.png', '110.png', '140.png', '143.png', '176.png', '180.png'], space: ['55.png', '56.png'] };
-  const SPRITE_BAN = {"sky": ["6.png", "16.png", "17.png", "24.png", "27.png", "56.png", "57.png", "58.png", "59.png"], "ocean": ["6.png", "9.png", "11.png", "13.png", "19.png", "35.png", "37.png", "38.png", "39.png", "40.png", "42.png", "36.png", "3.png", "24.png", "25.png", "26.png", "27.png", "28.png", "32.png"], "caves": ["4.png", "8.png", "9.png", "11.png", "12.png", "13.png", "15.png", "16.png", "26.png", "27.png", "28.png", "33.png", "34.png", "36.png", "38.png", "40.png", "41.png", "42.png", "47.png", "48.png", "58.png", "86.png", "99.png", "104.png", "105.png", "108.png", "109.png", "113.png", "117.png", "118.png", "119.png", "121.png", "123.png", "125.png", "126.png", "129.png", "138.png", "139.png", "141.png", "145.png", "146.png", "147.png", "148.png", "173.png", "174.png", "178.png", "179.png", "55.png", "56.png", "57.png", "58.png", "59.png", "60.png", "61.png", "62.png", "63.png", "64.png", "65.png", "66.png", "67.png", "68.png", "69.png", "70.png", "71.png", "72.png", "73.png", "74.png", "75.png", "76.png", "77.png", "78.png", "79.png", "80.png"], "temple": ["7.png", "11.png", "13.png", "43.png", "46.png", "47.png", "48.png", "49.png", "51.png", "52.png", "53.png", "54.png", "60.png", "64.png", "66.png", "72.png", "85.png", "86.png", "92.png", "95.png"], "desert": ["11.png", "13.png", "22.png", "25.png", "30.png", "31.png", "32.png", "39.png", "40.png", "41.png", "42.png", "54.png", "55.png", "73.png", "74.png", "77.png", "78.png", "85.png", "86.png", "87.png", "88.png", "91.png", "92.png", "93.png", "94.png", "95.png", "99.png", "107.png", "120.png", "135.png", "141.png", "142.png", "143.png", "144.png", "145.png", "52.png", "76.png"], "snow": ["13.png", "15.png", "33.png", "34.png", "35.png", "36.png", "37.png", "38.png", "39.png", "40.png", "46.png", "47.png", "59.png", "70.png", "76.png", "78.png", "80.png", "27.png", "42.png", "43.png", "44.png", "45.png"], "space": ["0.png", "5.png", "6.png", "40.png", "47.png", "59.png", "61.png", "64.png", "66.png", "67.png", "69.png", "70.png", "71.png", "72.png", "74.png", "106.png", "111.png", "112.png", "113.png", "114.png", "115.png", "52.png", "18.png", "21.png", "63.png", "104.png", "38.png"], "city": ["30.png", "31.png", "64.png", "68.png", "74.png", "75.png", "78.png", "79.png"], "canopy": ["29.png", "30.png", "34.png", "38.png", "39.png", "70.png"]};
+  const SPRITE_BAN = {"sky": ["6.png", "16.png", "17.png", "24.png", "27.png", "56.png", "57.png", "58.png", "59.png", "2.png", "3.png", "4.png", "5.png", "7.png", "9.png", "19.png", "21.png", "25.png", "29.png", "30.png", "31.png", "32.png", "33.png", "34.png", "37.png", "38.png", "39.png", "55.png", "60.png", "23.png"], "ocean": ["6.png", "9.png", "11.png", "13.png", "19.png", "35.png", "37.png", "38.png", "39.png", "40.png", "42.png", "36.png", "3.png", "24.png", "25.png", "26.png", "27.png", "28.png", "32.png"], "caves": ["4.png", "8.png", "9.png", "11.png", "12.png", "13.png", "15.png", "16.png", "26.png", "27.png", "28.png", "33.png", "34.png", "36.png", "38.png", "40.png", "41.png", "42.png", "47.png", "48.png", "58.png", "86.png", "99.png", "104.png", "105.png", "108.png", "109.png", "113.png", "117.png", "118.png", "119.png", "121.png", "123.png", "125.png", "126.png", "129.png", "138.png", "139.png", "141.png", "145.png", "146.png", "147.png", "148.png", "173.png", "174.png", "178.png", "179.png", "55.png", "56.png", "57.png", "58.png", "59.png", "60.png", "61.png", "62.png", "63.png", "64.png", "65.png", "66.png", "67.png", "68.png", "69.png", "70.png", "71.png", "72.png", "73.png", "74.png", "75.png", "76.png", "77.png", "78.png", "79.png", "80.png"], "temple": ["0.png", "2.png", "6.png", "29.png", "30.png", "31.png", "7.png", "11.png", "13.png", "43.png", "46.png", "47.png", "48.png", "49.png", "51.png", "52.png", "53.png", "54.png", "60.png", "64.png", "66.png", "72.png", "85.png", "86.png", "92.png", "95.png"], "desert": ["11.png", "13.png", "22.png", "25.png", "30.png", "31.png", "32.png", "39.png", "40.png", "41.png", "42.png", "54.png", "55.png", "73.png", "74.png", "77.png", "78.png", "85.png", "86.png", "87.png", "88.png", "91.png", "92.png", "93.png", "94.png", "95.png", "99.png", "107.png", "120.png", "135.png", "141.png", "142.png", "143.png", "144.png", "145.png", "52.png", "76.png"], "snow": ["13.png", "15.png", "33.png", "34.png", "35.png", "36.png", "37.png", "38.png", "39.png", "40.png", "46.png", "47.png", "59.png", "70.png", "76.png", "78.png", "80.png", "27.png", "42.png", "43.png", "44.png", "45.png"], "space": ["0.png", "5.png", "6.png", "40.png", "47.png", "59.png", "61.png", "64.png", "66.png", "67.png", "69.png", "70.png", "71.png", "72.png", "74.png", "106.png", "111.png", "112.png", "113.png", "114.png", "115.png", "52.png", "18.png", "21.png", "63.png", "104.png", "38.png"], "city": ["30.png", "31.png", "64.png", "68.png", "74.png", "75.png", "78.png", "79.png"], "canopy": ["29.png", "30.png", "34.png", "38.png", "39.png", "70.png"]};
   const sheet = { hang: [], ground: [], float: [], struct: [], slab: [] };
   try {
     const srcs = { planet: ['caves', 'space'] }[theme] || [theme];
@@ -493,22 +521,27 @@ export async function buildDecor(scene, L, stage, envMap) {
       let room = 0; while (room < 7 && !SOLIDS.has(L.grid[r.y + room]?.[Math.floor(x)])) room++;
       const wHalf = h * sp.aspect / 2; let clear = true; for (let xx = Math.floor(x - wHalf); xx <= Math.floor(x + wHalf); xx++) { const c = L.grid[r.y]?.[xx]; if (c === '^' || c === 's' || c === 'M' || xx < r.x0 || xx >= r.x1) clear = false; }
       if (room < 2 || !clear) continue; h = Math.min(h, room - 0.35);
-      const deep = rng() < 0.5; place(sp, h, x, r.y - 0.1, deep ? R(-2.8, -4.5) : R(-1.2, -2.2), deep ? 0.32 : 0.12, rng() < 0.5);
+      const nearEnd = Math.min(x - r.x0, r.x1 - x) < 2.5 + wHalf; const deep = !nearEnd && rng() < 0.5; // (deep props near a ledge end get sliced by the next block)
+      place(sp, h, x, r.y - 0.1, deep ? R(-2.8, -4.5) : nearEnd ? R(-0.3, -0.9) : R(-1.2, -2.2), deep ? 0.32 : 0.12, rng() < 0.5);
     }
   }
   // structures (walls, arches, buildings) stand deep behind the play plane, fogged, to give the rooms depth
-  const structs = theme === 'sky' ? sheet.struct.filter(sp => sp.aspect < 1.6) : [...sheet.struct, ...sheet.slab];
+  // (floating ledge art only where things really float: everywhere else a hovering slab of rock just looks like a mistake)
+  const structs = theme === 'sky' ? sheet.struct.filter(sp => sp.aspect < 1.6) : ['space', 'planet'].includes(theme) ? [...sheet.struct, ...sheet.slab] : sheet.struct;
   if (structs.length) for (const rm of L.rooms || []) for (let x = rm.x0 + R(-2, 4); x < rm.x1; x += R(6, 12)) {
     const sp = pick(structs); const z = R(-6, -16); const h = Math.min(16, Math.max(3, sp.px / 55)) * R(0.9, 1.5);
     // stand it on the lowest solid below this column, or on the room floor
-    let gy = rm.y0; for (let y = rm.y1 - 1; y >= rm.y0; y--) if (L.grid[y]?.[Math.floor(x)] === '#') { gy = y + 1; break; }
+    // stand it on the lowest floor in this column (solid with air above). Over a pit it rises from below the room instead,
+    // so only its top shows; it is never parked on top of a ceiling block where it would hang in the sky
+    let gy = null; const cx = Math.floor(x); for (let y = rm.y0; y < rm.y1 - 2; y++) if (L.grid[y]?.[cx] === '#' && L.grid[y + 1]?.[cx] !== '#' && L.grid[y + 2]?.[cx] !== '#') { gy = y + 1; break; }
+    if (gy == null) gy = rm.y0 - R(1, 4);
     place(sp, h, x, gy - R(0.5, 3), z, Math.min(0.6, 0.25 + -z / 40), rng() < 0.5);
   }
   if (sheet.hang.length) for (const u of visUnders) for (let x = u.x0 + R(0.4, 2); x < u.x1 - 0.3; x += R(2.5, 6)) {
     if (rng() < 0.4) continue; const sp = pick(sheet.hang); const h = Math.min(3.2, Math.max(0.9, sp.px / 120)) * R(0.8, 1.2);
     place(sp, h, x, u.y - h + 0.15, R(FRONT - 0.6, FRONT - 0.15), 0.06, rng() < 0.5);
   }
-  if (sheet.float.length && ['sky', 'ocean', 'space', 'caves'].includes(theme)) {
+  if (sheet.float.length && ['sky', 'ocean', 'space'].includes(theme)) { // (not the caves: a rock hovering in a tunnel reads as a glitch)
     // drifting background pieces: sky islands, clouds, debris, jellyfish...
     const floaters = [];
     for (const rm of L.rooms || []) for (let k = 0; k < Math.ceil(rm.w / 9); k++) {
@@ -523,10 +556,19 @@ export async function buildDecor(scene, L, stage, envMap) {
   const LAND = { city: ['0', '1', '2', '4', '44', '45', '46', '47'], desert: ['6', '9', '10', '108', '111', '2', '64'], snow: ['14', '16', '17', '24', '25', '53', '22', '26', '64', '66', '12'], ocean: ['5', '8', '21', '22', '23', '7', '20'], temple: ['67', '42', '70', '71', '41', '5', '10', '94'], space: ['73', '75', '82', '83', '93', '95', '76'], planet: ['caves/20', 'caves/23', 'caves/102', 'caves/140', 'caves/143', 'caves/21', 'caves/22'] }[theme];
   if (LAND) {
     const ld = f => new Promise(res => { const i = new Image(); i.onload = () => res(i); i.onerror = () => res(null); i.src = f.includes('/') ? `/tetherfall/layers/cut/${f}.png` : `/tetherfall/layers/cut/${theme}/${f}.png`; });
-    const lm = (await Promise.all(LAND.map(ld))).filter(Boolean).map(img => ({ t: tex(img, false), aspect: img.width / img.height }));
+    // each landmark also remembers the colour of its base, so it can be continued downward (see below)
+    const baseColor = (img) => { const c = document.createElement('canvas'); c.width = 48; c.height = 48; const g = c.getContext('2d', { willReadFrequently: true }); g.drawImage(img, 0, 0, 48, 48); const d = g.getImageData(0, 30, 48, 18).data; let r = 0, gg = 0, b2 = 0, n = 0; for (let i = 0; i < d.length; i += 4) if (d[i + 3] > 200) { r += d[i]; gg += d[i + 1]; b2 += d[i + 2]; n++; } return n ? new THREE.Color(r / n / 255, gg / n / 255, b2 / n / 255) : new THREE.Color(0.5, 0.5, 0.5); };
+    const lm = (await Promise.all(LAND.map(ld))).filter(Boolean).map(img => ({ t: tex(img, false), aspect: img.width / img.height, base: baseColor(img) }));
+    // landmarks never float: each one stands on a tall footing of its own stone that sinks into the haze below,
+    // so the pieces read as one connected landscape of buttes and cliffs rather than cut-outs hanging in the air
+    const footA = (() => { const c = document.createElement('canvas'); c.width = 64; c.height = 256; const g = c.getContext('2d'); const gr = g.createLinearGradient(0, 0, 0, 256); gr.addColorStop(0, 'rgba(255,255,255,0)'); gr.addColorStop(0.035, 'rgba(255,255,255,1)'); gr.addColorStop(1, 'rgba(255,255,255,1)'); g.fillStyle = gr; g.fillRect(0, 0, 64, 256);
+      const gx = g.createLinearGradient(0, 0, 64, 0); gx.addColorStop(0, 'rgba(0,0,0,1)'); gx.addColorStop(0.12, 'rgba(0,0,0,0)'); gx.addColorStop(0.88, 'rgba(0,0,0,0)'); gx.addColorStop(1, 'rgba(0,0,0,1)'); g.globalCompositeOperation = 'destination-out'; g.fillStyle = gx; g.fillRect(0, 0, 64, 256); return new THREE.CanvasTexture(c); })();
+    const footing = FOOTED.has(theme) ? (sp, w, h, x, y, z, tint) => { const col = sp.base.clone().multiplyScalar(0.8 * (1 - tint * 0.5)).lerp(fogC, tint * 0.55); const H = 80;
+      const m = new THREE.Mesh(new THREE.PlaneGeometry(w * 0.74, H), new THREE.MeshBasicMaterial({ color: col, map: footA, transparent: true, depthWrite: false })); m.position.set(x, y + h * 0.16 - H / 2, z - 0.15); group.add(m); } : null;
     if (lm.length) for (const rm of L.rooms || []) for (let x = rm.x0 - 8; x < rm.x1 + 8; x += R(9, 18)) {
       const sp = pick(lm), z = R(-22, -62), k = 1 + -z / 55, h = Math.min(30, R(9, 18) * k / Math.max(0.6, Math.sqrt(sp.aspect))) * (theme === 'space' ? 0.6 : 1);
-      place(sp, h, x, rm.y0 - R(3, 9) * k, z, Math.min(0.78, 0.32 + -z / 110), rng() < 0.5);
+      const ly = rm.y0 - R(3, 9) * k, lt = Math.min(0.78, 0.32 + -z / 110); footing?.(sp, h * sp.aspect, h, x, ly, z, lt);
+      place(sp, h, x, ly, z, lt, rng() < 0.5);
     }
   }
 
@@ -540,11 +582,13 @@ export async function buildDecor(scene, L, stage, envMap) {
     if (vs.length) for (const r of stage.organicClimbs) {
       for (let x = r.x + 0.5; x < r.x + r.w; x += 0.9) {
         for (let top = r.y + r.h + 0.4; top > r.y + 0.3; ) {
-          const sp = pick(vs); const h = Math.min(top - r.y + 0.3, R(2.2, 3.4)); const w = Math.min(r.w + 0.1, Math.max(0.7, h * sp.aspect)); // never wider than the wall, so they never hide the climber
+          // keep each vine's own proportions (never squeezed): fit its width to the wall and let the height follow
+          const sp = pick(vs); let h = R(2.2, 3.4), w = h * sp.aspect; if (w > r.w + 0.1) { w = r.w + 0.1; h = w / sp.aspect; }
+          if (h > top - r.y + 0.8) break;
           const g = new THREE.PlaneGeometry(w, h); g.translate(0, -h / 2, 0);
           const m = new THREE.Mesh(g, new THREE.MeshStandardMaterial({ map: sp.t, alphaTest: 0.45, side: THREE.DoubleSide, roughness: 0.8, emissive: 0xffffff, emissiveMap: sp.t, emissiveIntensity: 0.18 }));
-          m.position.set(x + R(-0.15, 0.15), top, FRONT + 0.1 + rng() * 0.04); if (rng() < 0.5) m.scale.x = -1; group.add(m);
-          top -= h * R(0.6, 0.8);
+          m.position.set(x + R(-0.15, 0.15), top, FRONT + 0.05 + rng() * 0.04); if (rng() < 0.5) m.scale.x = -1; group.add(m);
+          top -= Math.max(0.5, h * R(0.6, 0.8));
         }
       }
     }
@@ -563,6 +607,17 @@ export async function buildDecor(scene, L, stage, envMap) {
       g.globalCompositeOperation = 'source-atop'; const gr = g.createLinearGradient(0, 0, W, 0);
       gr.addColorStop(0, 'rgba(10,8,6,0.75)'); gr.addColorStop(0.3, 'rgba(10,8,6,0.1)'); gr.addColorStop(0.55, 'rgba(255,230,180,0.08)'); gr.addColorStop(1, 'rgba(10,8,6,0.8)');
       g.fillStyle = gr; g.fillRect(0, 0, W, H);
+      // a living trunk has no ruler-straight sides: carve a slow wobble and a feathered edge into both flanks
+      // (built from whole sine periods over the tile height, so it still repeats cleanly up the tree)
+      try {
+        const im = g.getImageData(0, 0, W, H), d = im.data, w2 = Math.PI * 2 / H;
+        for (let y = 0; y < H; y++) {
+          const l = W * (0.035 + 0.022 * Math.cos(y * w2) + 0.012 * Math.cos(y * w2 * 3 + 1.3) + 0.006 * Math.cos(y * w2 * 7 + 0.4));
+          const r = W * (0.04 + 0.02 * Math.cos(y * w2 + 2.1) + 0.012 * Math.cos(y * w2 * 2 + 0.7) + 0.006 * Math.cos(y * w2 * 6 + 2.2));
+          for (let x = 0; x < W; x++) { const e = Math.min(x - l, W - 1 - r - x); if (e < 3) d[(y * W + x) * 4 + 3] = e <= 0 ? 0 : d[(y * W + x) * 4 + 3] * (e / 3); }
+        }
+        g.putImageData(im, 0, 0);
+      } catch (e) { /* tainted canvas: keep the straight trunk */ }
       const t = tex(cv, false); t.wrapT = THREE.MirroredRepeatWrapping; return { t, asp: W / H, c0, c1 };
     };
     const bases = [[imgs[0], 0.42, 0.76], [imgs[1], 0.16, 0.63]].filter(b => b[0]).map(([img, c0, c1]) => ({ ...S(img), bark: barkOf(img, c0, c1) }));

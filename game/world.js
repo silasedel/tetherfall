@@ -46,7 +46,8 @@ export function buildWorld(ch) {
           case '#': case 'G': case 'I': case '-': case 'c': case '>': case '<': case '~': g[y][x] = c; break;
           case 'l': props.push({ t: 'lantern', x: x + 0.5, y: y + 0.5 }); break;
           case '%': prisms.push({ x: x + 0.5, y: y + 0.5, t: 0, room: r.id }); break;
-          case '!': { const bi = r._bi = (r._bi || 0); r._bi++; const bd = (r.bolts || [])[bi] || [2.6, bi * 0.37]; bolts.push({ x: x + 0.5, top: y + 0.5, per: bd[0], ph: bd[1], room: r.id }); g[y][x] = '#'; break; }
+          // bolts: tw/ts are where in the cycle the warning and the strike begin (the station's red arcs are on longer than off)
+          case '!': { const bi = r._bi = (r._bi || 0); r._bi++; const bd = (r.bolts || [])[bi] || [2.6, bi * 0.37]; bolts.push({ x: x + 0.5, top: y + 0.5, per: bd[0], ph: bd[1], hw: r.boltW || 0.75, tw: ch.theme === 'space' ? 0.12 : 0.45, ts: ch.theme === 'space' ? 0.42 : 0.85, room: r.id }); g[y][x] = '#'; break; }
           case '^': g[y][x] = 'x'; break;
           case 'o': anchors.push({ x: x + 0.5, y: y + 0.5, room: r.id }); break;
           case 'O': { const sw = (r.swings || [])[r._sw = (r._sw || 0)] || [6, 0, 3]; r._sw++; anchors.push({ x: x + 0.5, y: y + 0.5, x0: x + 0.5, y0: y + 0.5, dx: sw[0], dy: sw[1], per: sw[2], ph: sw[3] || 0, room: r.id, moving: true }); break; }
@@ -69,7 +70,7 @@ export function buildWorld(ch) {
       while (st.length) { const [x, y] = st.pop(); x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y); for (const [ax, ay] of [[x + 1, y], [x - 1, y], [x, y + 1], [x, y - 1]]) if (set.has(key(ax, ay)) && !seen.has(key(ax, ay))) { seen.add(key(ax, ay)); st.push([ax, ay]); } }
       blobs.push({ x0, y0, w: x1 - x0 + 1, h: y1 - y0 + 1 });
     }
-    blobs.forEach((b, i) => { const t = (r.movers || [])[i] || [0, 6]; moverDefs.push({ x0: b.x0, y0: b.y0, w: b.w, h: b.h, dx: t[0], dy: t[1], loop: t[2] === 'loop', kind: (t[2] === 'cart' || t[2] === 'grow') ? t[2] : 'zip', per: t[3] || 4, room: r.id }); });
+    blobs.forEach((b, i) => { const t = (r.movers || [])[i] || [0, 6]; moverDefs.push({ x0: b.x0, y0: b.y0, w: b.w, h: b.h, dx: t[0], dy: t[1], loop: t[2] === 'loop', kind: (t[2] === 'cart' || t[2] === 'grow' || t[2] === 'slow') ? t[2] : 'zip', per: t[3] || 4, room: r.id }); });
     if (r.hint) hints.push({ room: r.id, text: r.hint });
     if (!start && r.spawns.length) start = r.spawns[0];
   }
@@ -87,5 +88,7 @@ export function buildWorld(ch) {
   }
   // lightning columns run from the rod down to the first solid tile
   for (const b of bolts) { let y = Math.floor(b.top) - 1; while (y > 0 && !(g[y][Math.floor(b.x)] === '#' || g[y][Math.floor(b.x)] === 'G' || g[y][Math.floor(b.x)] === 'I' || g[y][Math.floor(b.x)] === 'c')) y--; b.bottom = y + 1; }
+  // collectible gems are switched off for now (they had no purpose yet); flip GEMS to bring them back
+  const GEMS = false; if (!GEMS) shards.length = 0;
   return { grid: g, W, H, rooms, anchors, shards, crystals, springs, moverDefs, prisms, bolts, checkpoints: [], hints, props: [...merged, ...others], spikes, start, goal, chapter: ch };
 }

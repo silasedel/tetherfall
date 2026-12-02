@@ -243,7 +243,8 @@ export function buildBackground(scene, L, facade, envMap) {
   };
   const cm2 = new THREE.InstancedMesh(chunkG, chunkM, DN); const aF = new Float32Array(DN * 3);
   for (let i = 0; i < DN; i++) { pos.set(R(X0, X1), R(30, 80), R(-24, -3)); q.identity(); const s = R(0.4, 2.2); scl.set(s, s * R(0.6, 1), s); m4.compose(pos, q, scl); cm2.setMatrixAt(i, m4); aF.set([rng(), rng(), rng()], i * 3); }
-  chunkG.setAttribute('aF', new THREE.InstancedBufferAttribute(aF, 3)); cm2.frustumCulled = false; cm2.castShadow = true; group.add(cm2);
+  chunkG.setAttribute('aF', new THREE.InstancedBufferAttribute(aF, 3)); cm2.frustumCulled = false; cm2.castShadow = true;
+  if (TH === 'caves') group.add(cm2); // rock only rains down in the old mine; everywhere else it made no sense
 
   return { group, dust, dustMat: dm, hideFar() { farGroup.visible = false; }, hideMid() { midGroup.visible = false; } };
 }

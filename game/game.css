@@ -179,3 +179,13 @@ body.in-menu #h-guide, body.in-talk #h-guide { opacity: 0 !important; }
 #h-map.painted .node:not(.on) i { background: rgba(8,12,20,.7); }
 #h-map.painted .node { opacity: .95; }
 #h-map .mapcard { background: linear-gradient(180deg, rgba(8,10,18,.9), rgba(8,10,18,.72)); }
+
+/* 'connect your phone?' prompt */
+#h-phoneask { position: fixed; inset: 0; z-index: 30; display: grid; place-items: center; background: rgba(4,4,10,.72); backdrop-filter: blur(6px); animation: screenin .3s ease; }
+#h-phoneask .box { display: flex; gap: 34px; align-items: center; padding: 34px 40px; background: linear-gradient(135deg, rgba(14,10,22,.96), rgba(10,12,22,.92)); border: 1px solid rgba(63,232,255,.5); border-radius: 14px; box-shadow: 0 0 60px rgba(63,232,255,.18); max-width: min(760px, 90vw); color: #fff; }
+#h-phoneask .qrframe { flex: none; width: 230px; padding: 14px; background: #fff; border-radius: 14px; box-shadow: 0 0 0 3px rgba(63,232,255,.95), 0 0 30px rgba(63,232,255,.4); }
+#h-phoneask .qrframe img { width: 100%; display: block; filter: invert(1); }
+#h-phoneask b { display: block; font-size: 30px; letter-spacing: .14em; margin-bottom: 10px; }
+#h-phoneask p { margin: 0 0 22px; font-size: 18px; line-height: 1.45; color: rgba(235,245,255,.82); letter-spacing: .03em; }
+#h-phoneask .keys { display: flex; gap: 26px; font-size: 14px; letter-spacing: .18em; color: rgba(235,245,255,.9); text-transform: uppercase; }
+#h-phoneask kbd { font: inherit; font-weight: 700; padding: 3px 9px; margin-right: 8px; border: 1px solid #3fe8ff; border-radius: 5px; color: #3fe8ff; }
